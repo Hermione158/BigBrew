@@ -9,7 +9,7 @@
 Gate 4 owner review is complete (2026-12-24). No application code, schema, or tests exist yet.
 
 - [x] Record the approved Gate 5 plan (9 slices + Slice 1 scope) in `docs/implementation-plan.md` (done 2026-12-25).
-- [ ] Initialize `BigBrew_Project` as its own Git repository (approved in ADR-006; do not commit personal folders from `C:\Users\micha`).
+- [x] Initialize `BigBrew_Project` as its own Git repository (done 2026-12-25; root commit `c2a732f`, docs only).
 - [ ] Create separate Supabase Free projects for development and production; put dev URL/keys in `.env.local` (gitignored; never share or commit).
 - [ ] Write and test the manual backup restore procedure before go-live (encrypted SQL file in the Owner's cloud drive with 2FA and restricted access).
 - [ ] Slice 1: scaffold + initial migration + first Owner seed script + sign-in + forced password change + Owner user management + permission helper + tests.

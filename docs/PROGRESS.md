@@ -60,7 +60,7 @@
 ## 3. Repository and implementation state
 
 - Repository: documentation only. No application code, package manifest, test tooling, schema, or migrations.
-- Git: `BigBrew_Project` is still **not its own Git repository**; current Git root is `C:\Users\micha`. Unrelated changes exist under the home folder; preserve them and do not commit them. Initialize its own repository before implementation.
+- Git: `BigBrew_Project` is now its **own Git repository** (`main`, root commit `c2a732f`: `AGENTS.md`, `docs/`, `.gitignore`; no secrets). No remote yet. The home folder `C:\Users\micha` still has its own unrelated changes; never commit those here.
 - Database: not created yet. Supabase Free development and production projects not set up.
 - Hosting/deployment: not set up yet.
 - Backups: not implemented; restore procedure not written or tested.
@@ -109,7 +109,7 @@ Owner/business (soft, not blocking Gate 5 documentation):
 Before implementation:
 
 - [x] Record the Gate 5 plan in `docs/implementation-plan.md` (done 2026-12-25).
-- [ ] Initialize `BigBrew_Project` as its own Git repository (do not commit home-folder files).
+- [x] Initialize `BigBrew_Project` as its own Git repository (done 2026-12-25; `main`, root commit `c2a732f` with docs + `.gitignore` only).
 - [ ] Create separate Supabase Free development and production projects; put dev keys in `.env.local`.
 - [ ] Write and test the manual backup restore procedure before go-live.
 - [ ] Install approved test tooling during the Slice 1 scaffold.
