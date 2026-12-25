@@ -1,0 +1,200 @@
+# Payments, Discounts, and Refunds Specification
+
+- **Status:** Draft — content owner-confirmed 2026-12-22; Gate 2 updates owner-confirmed 2026-12-23; Gate 4 decisions owner-approved 2026-12-24; optional Senior/PWD ID capture approved 2026-12-25; document review pending
+- **Version:** 0.4
+- **Last updated:** 2026-12-25
+- **Owner/reviewer:** Project owner
+- **Related requirements:** BB-FR-005, BB-FR-006, BB-FR-014, BB-FR-015; BB-NFR-002, BB-NFR-009
+- **Related ADRs:** ADR-002, ADR-004
+
+## 1. Purpose
+
+Record cash and GCash payments honestly, apply the Senior/PWD discount correctly, handle centavos the way the shop does, and handle refunds and remakes without corrupting sales or stock data.
+
+## 2. Scope
+
+### In scope
+- Payment methods: Cash and GCash (static QR).
+- Cashier marks an order paid after visually checking the GCash screenshot.
+- Senior/PWD 20% discount on the whole order, including paid add-ons.
+- Integer-centavo money handling; truncate the final total after discount.
+- Per-item refund and remake handling.
+
+### Out of scope
+- Payment gateway, webhook, or server-side verification.
+- Card payments.
+- Automatic refunds through GCash.
+- ID image/photo capture (only optional Senior/PWD ID type and number are recorded).
+
+## 3. Actors and permissions
+
+| Actor/role | Allowed actions | Restrictions |
+|---|---|---|
+| Owner | All payment, discount, refund, and remake actions | None |
+| Manager | Mark paid; apply discount; approve refunds; record remake | Cannot mark Preparing/Ready; cannot remove the owner |
+| Cashier | Mark paid; apply Senior/PWD after ID check; record remake | Cannot approve a refund; cannot mark Preparing/Ready |
+| Barista | View and mark remake tasks Done | Cannot see payments or discounts |
+
+## 4. Preconditions and trigger
+
+- Preconditions: the order is confirmed (Placed); the cashier is signed in.
+- Trigger: the customer pays, or an item needs a remake/refund.
+
+## 5. Main workflow — payment
+
+1. Cashier confirms the order.
+2. Customer pays cash or scans the GCash QR.
+3. Cashier checks the GCash screenshot (or receives cash).
+4. Cashier selects the payment method and marks the order **Paid**.
+5. The system records the method, amount, marking user, and timestamp.
+6. The order appears in the barista queue.
+
+## 6. Alternate and failure workflows
+
+- **Invalid or reused screenshot:** the cashier is the only check in v1; the system cannot verify. Document this limitation.
+- **Wrong amount:** the cashier corrects the order before marking paid.
+- **Discount without a valid ID:** the cashier must not apply the discount.
+- **Refund requested:** Manager/Owner approval required; cash only.
+- **Refund after Claimed:** allowed with Manager/Owner approval; record the refund against the affected drink.
+- **Remake requested:** record the remake; no money moves. It appears on the barista queue as Pending until marked Done.
+- **Connection lost:** do not mark paid until the request succeeds; show a clear error.
+
+## 7. Business rules
+
+### 7.1 Payment
+
+| Rule ID | Rule | Source/approval | Notes |
+|---|---|---|---|
+| BR-PAY-001 | Payment methods are Cash and GCash (static QR) | Owner | Approved |
+| BR-PAY-002 | The cashier visually checks the GCash screenshot; the system does not verify | Owner | Approved |
+| BR-PAY-003 | Payment happens before the barista prepares the drink | Owner | Approved |
+| BR-PAY-004 | The payment status is "manually marked as paid by the cashier" | Design | Never display "verified" |
+| BR-PAY-005 | GCash refunds are paid back in cash | Owner | Approved |
+
+### 7.2 Discount
+
+| Rule ID | Rule | Source/approval | Notes |
+|---|---|---|---|
+| BR-DISC-001 | Senior/PWD discount is 20% of the whole order, including paid add-ons | Owner | Approved |
+| BR-DISC-002 | The cashier applies the discount after checking the physical ID | Owner | Approved |
+| BR-DISC-003 | Senior/PWD ID type (`senior`/`pwd`) and ID number are optional on the discount; when provided they are stored only on `discounts` and never in audit logs, reports, CSV, or logs | Owner | Approved 2026-12-25 |
+
+### 7.3 Money handling
+
+| Rule ID | Rule | Source/approval | Notes |
+|---|---|---|---|
+| BR-MONEY-001 | Compute in integer centavos; never use floating point | Design | Approved |
+| BR-MONEY-002 | Apply the discount first, then truncate the final total to whole pesos | Owner | Approved |
+| BR-MONEY-003 | Truncation applies to all payment methods, on the grand total | Owner | Approved |
+| BR-MONEY-004 | Store `exact_total`, `payable`, and `rounding_adjustment` | Design | Approved |
+
+Example:
+
+```
+Subtotal            ₱71.00
+Senior/PWD 20%     −₱14.20
+Exact total         ₱56.80
+Truncation         −₱0.80
+Payable             ₱56.00
+```
+
+### 7.4 Refund and remake
+
+| Rule ID | Rule | Source/approval | Notes |
+|---|---|---|---|
+| BR-REF-001 | Refunds are per drink (unit), even when a line has quantity > 1, not automatically the whole order | Owner | Approved 2026-12-23 |
+| BR-REF-002 | Remake/replace is the default remedy; no money moves; the remake task appears in the barista queue and is Pending until marked Done by the Barista or Owner | Owner | Approved 2026-12-23 |
+| BR-REF-003 | Cash refund is exceptional and requires Manager/Owner approval | Owner | Approved |
+| BR-REF-004 | A partial refund uses the affected drink's discounted price, truncated | Design | Approved |
+| BR-REF-005 | Total refunds must not exceed the original payable | Design | Approved |
+| BR-REF-006 | A full refund returns the original payable, not the sum of per-item truncations | Design | Approved |
+| BR-REF-007 | Refunds are paid in cash, even for GCash payments | Owner | Approved |
+| BR-REF-008 | Refunds may be recorded after the order is Claimed, with Manager/Owner approval | Owner | Approved 2026-12-23 |
+| BR-REF-009 | Refunded quantity per drink cannot exceed the ordered quantity | Design | Approved 2026-12-23 |
+| BR-REF-010 | The refund that completes a full refund equals `payable − total already refunded`; any remainder above the truncated per-drink lines goes on the last refund line. The remainder can exceed ₱1 for multi-drink orders | Owner | Approved 2026-12-24 |
+| BR-REF-011 | Remake quantity per task is `1..ordered quantity`; no cumulative remake cap across tasks | Owner | Approved 2026-12-24 |
+| BR-REF-012 | Remakes can be recorded by Cashier, Manager, or Owner; marked Done by Barista or Owner | Owner | Confirmed 2026-12-24 |
+
+## 8. Data requirements
+
+- **Payment:** order, method (cash/GCash), amount, marked_by, marked_at, status.
+- **Discount:** order, type (Senior/PWD), rate (20%), amount, applied_by, applied_at; optional id_type (`senior`/`pwd`) and id_number (when the ID is shown).
+- **Refund + RefundLine:** order, order item(s), quantity refunded, amount, reason, approved_by, created_at, method (cash).
+- **Remake:** order item, quantity, reason, status (Pending/Done), recorded_by, completed_by/at; stock effect is recorded manually as a stock movement, not auto-deducted.
+- **Money/refund state:** Unpaid, Paid, Partially Refunded, Refunded — derived from Payment and Refund records; does not overwrite fulfillment status.
+- **Validation:** refunded quantity ≤ ordered quantity; total refunds ≤ payable; discount only with a valid check; payment amount matches payable.
+- **Sensitive data:** no card data; optional Senior/PWD ID type/number stored only on `discounts`, never in audit logs, reports, CSV, or logs; no ID image.
+
+## 9. Security and privacy
+
+- Only the cashier, manager, or owner can mark a payment.
+- Only the manager or owner can approve a refund.
+- Audit every discount, refund, and payment marking; the optional Senior/PWD ID type/number is never copied into audit data.
+- Never claim server-side payment verification.
+- Do not store payment secrets or card data.
+- Optional Senior/PWD ID type/number stays on the `discounts` row only — excluded from reports, CSV, logs, and error messages; no ID image is captured.
+
+## 10. UI states and accessibility
+
+- Show fulfillment and money/refund state separately (for example, "Preparing · Partially Refunded").
+- Clear payment state: Unpaid, Paid (manual), Partially Refunded, Refunded.
+- Show which drinks are refunded; fully refunded orders leave the barista queue and cannot be marked Claimed.
+- Show the exact total, discount, truncation, and payable on one screen.
+- Discount confirmation offers optional ID type (Senior/PWD) and ID number fields; both can be left blank and never block applying the discount.
+- Large buttons for Cash and GCash.
+- Confirmation step before marking paid or approving a refund.
+
+## 11. Integrations and dependencies
+
+- Order and pricing: `menu-and-ordering.md`.
+- Stock effect of remakes: `inventory.md`.
+- Sales and refund totals: `reports.md`.
+- No external payment provider in v1.
+
+## 12. Acceptance criteria
+
+| ID | Given | When | Then | Status |
+|---|---|---|---|---|
+| AC-PAY-001 | A confirmed order | The cashier marks Cash paid | Method, amount, user, and timestamp are recorded | Draft |
+| AC-PAY-002 | A GCash payment | The cashier marks paid | The status says "manually marked as paid", not "verified" | Draft |
+| AC-PAY-003 | A ₱71 order with Senior/PWD | The discount is applied | Exact ₱56.80, payable ₱56.00, adjustment ₱0.80 | Draft |
+| AC-PAY-004 | A cashier account | It tries to approve a refund | The server denies the request | Draft |
+| AC-PAY-005 | A wrong flavor in one item | The cashier records a remake | No money moves and the remake is logged | Draft |
+| AC-PAY-006 | A partial refund of one item | The refund is approved | The amount is the item's discounted price, truncated | Draft |
+| AC-PAY-007 | Refunds totaling more than payable | The refund is submitted | The server rejects it | Draft |
+| AC-PAY-008 | A full refund | It is approved | The original payable is returned | Draft |
+| AC-PAY-009 | A GCash-paid order | A refund is approved | The refund is cash | Draft |
+| AC-PAY-010 | A discount is applied | The action completes | The discount and the applying user are audited | Draft |
+| AC-PAY-011 | A Claimed order | A Manager approves a refund for one drink | The refund is recorded and the order remains Claimed | Draft |
+| AC-PAY-012 | A cashier records a remake | The barista queue is viewed | A Pending remake task is shown; Barista/Owner can mark it Done | Draft |
+| AC-PAY-013 | 3 drinks × ₱31.00 with Senior/PWD (payable ₱74.00) | All three drinks are refunded | Two partial refunds are ₱24.00 each; the final refund is ₱26.00; total refunds = ₱74.00 | Draft |
+| AC-PAY-014 | A remake for an item with ordered quantity 2 | A second remake task of quantity 2 is recorded | Allowed (per-task cap only, no cumulative cap) | Draft |
+| AC-PAY-015 | A Senior/PWD discount | It is applied without ID type or number | The discount succeeds; ID fields stay empty | Draft |
+| AC-PAY-016 | A Senior/PWD discount with ID type and number | It is applied | The ID type/number is saved only on the discount; it does not appear in audit, reports, CSV, or logs | Draft |
+
+## 13. Test scenarios
+
+- Happy path: cash payment; GCash payment; Senior/PWD order.
+- Boundary: exact total already whole; exact total with .99; full refund; partial refund of one drink; refund one drink from a line with quantity > 1.
+- Invalid inputs: refund above payable; refunded quantity above ordered quantity; discount without ID; duplicate payment marking.
+- Permission: cashier cannot refund; barista cannot see payments; manager cannot mark Preparing/Ready.
+- Failure: connection lost while marking paid; duplicate submit.
+- Refund after Claimed with Manager/Owner approval.
+- Remake queue: cashier records remake; barista marks Done.
+
+## 14. Open questions and assumptions
+
+| Item | Type | Owner | Resolution/status |
+|---|---|---|---|
+| Net Sales definition | Question | Owner | Resolved 2026-12-24 — Gross Sales − Discounts − Truncation − Refunds |
+| Senior/PWD ID record-keeping | Question | Owner | Closed 2026-12-25 — optional ID type (`senior`/`pwd`) + number stored only on `discounts`; discount applies with or without them; never in audit logs, reports, CSV, or logs; no ID image |
+| Partial-refund rounding edge case | Question | Owner | Closed 2026-12-24 — truncated discounted price per drink; refund completing a full refund tops up to payable with remainder on the last refund line (BR-REF-010) |
+| Record-remake permission | Assumption | Owner | Confirmed 2026-12-24 — Cashier/Manager/Owner record; Barista/Owner mark Done |
+| Optional GCash reference capture | Question | Owner | Future improvement |
+| Discount stacking | Assumption | Owner | Only Senior/PWD; no other promos |
+
+## 15. Review and approval
+
+- Reviewed by: Pending
+- Approval date: Pending
+- Notes: Content was confirmed by the owner in conversation on 2026-12-22; written document review is pending.
