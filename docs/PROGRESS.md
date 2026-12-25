@@ -61,7 +61,7 @@
 
 - Repository: documentation only. No application code, package manifest, test tooling, schema, or migrations.
 - Git: `BigBrew_Project` is now its **own Git repository** (`main`, root commit `c2a732f`: `AGENTS.md`, `docs/`, `.gitignore`; no secrets). No remote yet. The home folder `C:\Users\micha` still has its own unrelated changes; never commit those here.
-- Database: not created yet. Supabase Free development and production projects not set up.
+- Database: Supabase Free **development project created**; `.env.local` has the dev keys (not committed). Connection not yet tested (no app code). Production project not created yet.
 - Hosting/deployment: not set up yet.
 - Backups: not implemented; restore procedure not written or tested.
 - Payment provider integration: none (manual recording only).
@@ -110,7 +110,8 @@ Before implementation:
 
 - [x] Record the Gate 5 plan in `docs/implementation-plan.md` (done 2026-12-25).
 - [x] Initialize `BigBrew_Project` as its own Git repository (done 2026-12-25; `main`, root commit `c2a732f` with docs + `.gitignore` only).
-- [ ] Create separate Supabase Free development and production projects; put dev keys in `.env.local`.
+- [x] Dev Supabase Free project created; `.env.local` filled (gitignored) + `.env.example` committed (2026-12-25). Uses new key names: `NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY` + `SUPABASE_SECRET_KEY`; `DATABASE_URL` = transaction pooler (6543) + `?sslmode=require`.
+- [ ] Create the Supabase Free production project (not needed until go-live prep).
 - [ ] Write and test the manual backup restore procedure before go-live.
 - [ ] Install approved test tooling during the Slice 1 scaffold.
 
