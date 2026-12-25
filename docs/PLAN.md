@@ -256,13 +256,13 @@ Unpaid → Paid → Partially Refunded → Refunded
 | Gate 3 — Architecture and technology decisions | ✅ Complete — ADR-006 accepted 2026-12-23 |
 | Gate 4 — Data, security, and experience design | ✅ Complete — owner review 2026-12-24; decisions approved |
 | Gate 5 — Implementation planning | ✅ Complete — 9 slices + Slice 1 scope approved 2026-12-24; recorded in `docs/implementation-plan.md` 2026-12-25 |
-| Gate 6 — Implementation | ⬜ Not started — prerequisites first |
+| Gate 6 — Implementation | 🔄 In progress — Slice 1 (auth, roles, staff accounts) implemented and verified on dev 2026-12-26; Slice 2 next |
 | Gate 7 — Verification | ⬜ Not started |
 | Gate 8 — Deployment and operation | ⬜ Not started |
 
 ## 10. Approval rules
 
-- Do not scaffold or create database tables until the Gate 5 plan is recorded and prerequisites (own Git repo, Supabase dev/prod projects) are set up. Gate 5 is recorded in `docs/implementation-plan.md`; prerequisites remain.
+- Development setup is complete (own Git repo, dev Supabase project, `.env.local`); Slice 1 is implemented and verified on dev (2026-12-26). The production Supabase project and backup restore procedure remain deferred until before go-live (Gate 8).
 - Follow the stack and hosting decision in ADR-006; do not assume a different stack, payment gateway, roles, or inventory rules.
 - Do not run production migrations, process real payments, reset business data, or deploy publicly without explicit approval and a recovery plan.
 - Update this plan when the owner approves a meaningful scope or design change. Record significant decisions as ADRs.

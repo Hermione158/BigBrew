@@ -45,13 +45,14 @@ Notes:
 
 ## 4. Prerequisites (before Slice 1)
 
-- [ ] **Own Git repository:** initialize `BigBrew_Project` as its own repository (approved in ADR-006). Do not commit anything from `C:\Users\micha`; add `.gitignore` for `.env*.local`, `node_modules`, build/test output, exported CSV/report files.
-- [ ] **Supabase projects:** create two separate Free projects — **development** and **production**. Do not point preview/dev at production.
-- [ ] **Local env:** `.env.local` (gitignored) with dev values. Commit `.env.example` with **names only**:
+- [x] **Own Git repository:** initialized as its own repo 2026-12-25 (`main`, docs + `.gitignore`; `.env.local` ignored).
+- [x] **Development Supabase project:** created 2026-12-25; public signup disabled (verified); migration applied 2026-12-26.
+- [ ] **Production Supabase project:** still open — create before go-live only (separate Free project; never point preview/dev at production).
+- [x] **Local env:** `.env.local` (gitignored) with dev values; `.env.example` committed with **names only**:
   - `NEXT_PUBLIC_SUPABASE_URL`, `NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY` (browser-safe, Auth only; Supabase publishable key `sb_publishable_...`, replaces legacy anon key)
   - `SUPABASE_SECRET_KEY`, `DATABASE_URL` (server-only; never `NEXT_PUBLIC_`, never in docs/logs; Supabase secret key `sb_secret_...`, replaces legacy service_role key; `DATABASE_URL` uses the transaction pooler on port 6543 with `?sslmode=require`)
-- [ ] **Supabase Auth settings (dev):** disable public signup; confirm session/refresh settings and expiry behavior against current Supabase docs.
-- [ ] **Backup procedure:** write the manual encrypted SQL backup + restore steps before go-live; the restore drill happens in Slice 9 (REC-01).
+- [x] **Supabase Auth settings (dev):** public signup disabled; idle timeout enforced app-side with a signed `bb_idle` cookie (8 hours) and verified in Slice 1 tests; cookie flags checked (production cookies `secure`; `bb_idle` HttpOnly).
+- [ ] **Backup procedure:** write the manual encrypted SQL backup + restore steps before go-live; the restore drill happens in Slice 9 (REC-01). Deferred.
 
 ---
 

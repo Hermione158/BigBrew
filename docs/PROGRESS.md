@@ -1,165 +1,158 @@
 # BigBrew — Progress and Session Handoff
 
-- **Last updated:** 2026-12-25
-- **Overall status:** Gates 0–5 complete; Gate 5 plan recorded in `docs/implementation-plan.md`; prerequisites pending; no application code yet
-- **Current SDLC phase:** Gate 5 complete — prerequisites before Gate 6 (Slice 1)
-- **Current task:** Complete prerequisites (own Git repo, Supabase dev/prod projects, `.env.local`), then start Slice 1
+- **Last updated:** 2026-12-26
+- **Overall status:** Gates 0–5 complete. Gate 6 in progress — **Slice 1 (authentication, roles, staff accounts)** implemented, verified on the dev Supabase project, and committed/pushed 2026-12-26 after owner approval. Slice 2 next.
+- **Current SDLC phase:** Gate 6 — Implementation
+- **Current task:** Start Slice 2 (menu catalog and menu/price management)
 
 > This is a concise handoff, not a conversation transcript. Update it after every meaningful session. Never invent completed work or test results.
 
-## 0. Completed this session (2026-12-25) — Gate 5 plan, price baseline, optional ID capture
+## 0. Completed this session (2026-12-26) — Slice 1: authentication, roles, staff accounts
 
-- Wrote `docs/implementation-plan.md` (v1.0): all 9 approved vertical slices with user outcome, scope, affected tables, acceptance criteria, security checks, and tests; detailed Slice 1 scope (scaffold, `users` + `audit_logs` migration with RLS/revoke lockdown, sign-in, forced password change, permission helper, Owner user management, one-time Owner seed script); prerequisites; cross-slice definition of done; open items.
-- **Price correction (owner clarification):** the printed board was only used for HotBrew product/flavor names as instructed; the product list and prices came from the owner. Prices on the list are the confirmed current baseline (no "outdated board/provisional" caveat); Owner/Manager can still edit prices in the system. Removed the blanket "provisional" wording from the docs.
-- **Optional Senior/PWD ID capture (owner-approved):** `discounts.id_type` (`senior`/`pwd`) and `discounts.id_number` are nullable; the discount applies with or without them; stored only on `discounts`; excluded from `audit_logs`, reports, CSV exports, logs, and error messages; not shown to Barista; no ID image; validation trims and caps length (e.g. 64).
-- Updated docs: `docs/implementation-plan.md` (v1.1 — Slice 2 seed wording; Slice 4 optional ID scope/AC/tests; Slice 6 note; open items), `docs/PLAN.md` (confirmed decisions, rules, privacy, BB-DEC-021, open items), `docs/TODO.md`, `docs/specifications/menu-and-ordering.md` (v0.4), `data-model.md` (v0.3), `security.md` (v0.3), `payments-discounts-refunds.md` (v0.4), `roles-permissions.md` (v0.5), `requirements-register.md`, `ux-flows.md` (v0.3), `test-strategy.md` (v0.3), `docs/decisions/004-money-and-refund-rules.md` (2026-12-25 amendment), and this handoff.
-- No application code, schema, migrations, dependencies, or tests created or run. Git repository still not initialized for `BigBrew_Project`.
+### What exists now
 
-## 1. Completed 2026-12-24 — Gate 4 owner review
+- **Scaffold and dependencies:** Next.js 16.5.3 (App Router, TypeScript, Tailwind CSS 4), Drizzle ORM 0.45 + drizzle-kit 0.31, `postgres` 4.3, `@supabase/ssr` 0.12 + `@supabase/supabase-js` 2.121, Zod 4, `tsx`. Dev tooling: Vitest 5, Playwright 1.66 (Chromium installed locally), ESLint 10. Scripts in `package.json`: `dev`, `build`, `start`, `lint`, `typecheck`, `test`, `test:watch`, `test:e2e`, `db:generate`, `db:migrate`, `seed:owner`.
+- **Schema and migration (`drizzle/0000_flimsy_union_jack.sql`, `src/db/schema.ts`):** `user_role` enum (`owner`, `manager`, `cashier`, `barista`); `users` (id uuid PK matching Supabase Auth user id, name, unique email, role, `is_active` default true, `must_change_password` default true, timestamps, index on role/is_active); `audit_logs` (id, actor_id FK → users.id `ON DELETE RESTRICT`, action, entity_type, entity_id, before_data/after_data jsonb, created_at, indexes). Migration SQL appends: RLS enabled on both tables (no permissive policies), `REVOKE ALL PRIVILEGES ... FROM anon, authenticated`. **Applied to dev Supabase project**; re-running `npm run db:migrate` is a no-op.
+- **Database client (`src/db/client.ts`):** Drizzle + postgres.js against the transaction pooler (`prepare: false`, `ssl: 'require'`, `max: 1`, `connect_timeout: 10`, `idle_timeout: 20`). **Important:** postgres.js 4.x pipelines queries by default and **hung** against the Supabase transaction pooler under concurrent queries; setting **`max_pipeline: 1`** fixed it (verified with concurrent queries + transaction mixes). Keep this option.
+- **Supabase clients:** `src/lib/supabase/server.ts` (SSR server client, `getUser()` verification), `browser.ts` (browser client for future use), `admin.ts` (secret-key Admin client, server-only). All three pass `cookieOptions: { secure: process.env.NODE_ENV === 'production' }`; `@supabase/ssr`'s auth cookie keeps its default `httpOnly: false` (needed by the browser client), so XSS prevention still matters.
+- **Idle timeout (`src/lib/auth/idle.ts`, `src/proxy.ts`):** HMAC-SHA256 signed `bb_idle` cookie holds last-activity time; cookie options `httpOnly`, `secure` in production, `sameSite: 'lax'`, `path: '/'`, 8-hour maxAge; secret = `SUPABASE_SECRET_KEY` (never exposed). `src/proxy.ts` refreshes Supabase Auth cookies with `getClaims()`, redirects unauthenticated users to `/sign-in`, and on missing/tampered/expired idle cookie calls `signOut()`, clears cookies, and redirects to `/sign-in?timeout=1`. The proxy is **not** the authorization guard.
+- **Server guard (`src/lib/auth/current-user.ts`):** `getActor()` calls `supabase.auth.getUser()`, then loads the active `users` row from PostgreSQL; missing/inactive row → no actor. `requireActor()` redirects `/sign-in` or `/set-password`; `requirePermission(permission)` redirects `/home?denied=1` unless `can(role, permission)` allows it. Role always comes from `users.role`, never client input or JWT metadata.
+- **Permission helper (`src/lib/permissions.ts`):** full deny-by-default role → permission matrix from `roles-permissions.md` §3 (13 permissions).
+- **Validation (`src/lib/validation.ts`):** Zod 4 schemas: password min 8 / max 72 chars; email trimmed + lowercased; confirm-password match; staff create/update/reset/active inputs.
+- **Screens and actions:**
+  - `/sign-in` (`src/app/sign-in/*`): generic "Incorrect email or password." for wrong credentials; inactive/missing profile is signed out with "This account is not active. Contact the Owner."; sets `bb_idle`; redirects to `/set-password` or `/home`. `/sign-in?timeout=1` shows the 8-hour timeout notice.
+  - `/set-password`: forced change form (min 8, confirm match), writes `users.must_change_password=false` + `audit_logs` (`user.password_changed`) in one transaction; `Sign out` button present here too.
+  - `(app)` shell (`src/app/(app)/layout.tsx`): header shows name + role and a `Sign out` button; bottom nav shows Home and, for Owner only, Users. `/home` has role-appropriate placeholder headings + denied message for `?denied=1`.
+  - `/users` (Owner only): list staff; create account (name, email, role, temporary password) via Admin API + `users` row + audit; edit name/role; reset temporary password (sets `must_change_password=true` + audit); deactivate/reactivate (sets `is_active` + Auth `ban_duration` + audit; Auth action compensated if DB guard refuses). No delete action exists. Last active Owner is protected (demote/deactivate refused) and active-Owner rows are locked `FOR UPDATE` in a stable order so concurrent changes cannot bypass the check.
+  - `src/app/actions/auth.ts`: `signOut()` clears Auth session + `bb_idle`, redirects `/sign-in`.
+- **Seed script (`scripts/seed-owner.ts`):** reads `OWNER_NAME`, `OWNER_EMAIL`, `OWNER_TEMP_PASSWORD` from shell/`.env.local`; refuses invalid input (<8 char password) or if any active Owner exists; creates Auth user (email confirmed) + `users` row (`owner`, `must_change_password=true`) + `user.created` audit row in one DB transaction; deletes the Auth user if the DB write fails; prints only id/email/role. Never prints the password.
+- **Config/docs:** `drizzle.config.ts`, `scripts/migrate.ts`, `vitest.config.ts` (loads `.env.local`), `playwright.config.ts`, `next.config.ts` (Cache Components off so authenticated pages are dynamic), `.gitignore` (env files ignored except `.env.example`; Playwright artifacts ignored), `.env.example` names only, rewritten `README.md` with setup/commands.
+- **Tests written:**
+  - Unit: `tests/unit/permissions.test.ts` (full matrix + deny-by-default), `password.test.ts` (8/72 bounds, confirm match, email normalization, role validation), `idle.test.ts` (signed cookie accept, 8h boundary, tampering, wrong secret, future timestamps).
+  - Integration (dev Supabase, unique run IDs, cleanup): `tests/integration/security.test.ts` (RLS enabled, `anon`/`authenticated` grants = 0, Data API blocked with publishable key, transaction + audit rollback, unique email, audit actor `RESTRICT`); `tests/integration/users.test.ts` (real server actions with mocked request session: create + audit + no secret in audit, duplicate rejection, non-Owner denied via redirect digest, `must_change_password` gate, role/name change audit diff, reset password + must-change, deactivate/reactivate + Auth ban + audits, inactive/missing-profile `getActor` denial, last-active-Owner demotion/deactivation refusal with Auth ban compensation).
+  - E2E (`tests/e2e/auth.spec.ts`, runs against dev app + dev DB with a freshly seeded test Owner; restores the Owner and removes the staff account after): unauthenticated redirect + generic error for unknown and existing email; Owner forced password change (mismatch error, `/home` blocked) → owner home → Users → create cashier → edit name/role → reset temp password → deactivate → reactivate → sign out; staff signs in with reset temp password → forced change → Barista home, no Users nav, `/users` shows Not allowed → sign out; staff signs in with new password → deletes `bb_idle` cookie → redirected `/sign-in?timeout=1` with notice → session actually signed out.
 
-- Owner reviewed all Gate 4 outputs (`data-model.md`, `security.md`, `ux-flows.md`, `test-strategy.md`); ADR-007 was already accepted.
-- Approved decisions:
-  - **Data model and stock:** negative stock blocked; whole integer units only; free-text stock reasons (required for Usage/Out, Adjustment, Physical Count; optional for Stock In); `settings` table dropped (17 tables); first name required (asked once per order); `users.must_change_password` added; refund rounding rule finalized; per-task remake cap `1..ordered qty` with no cumulative cap; no Senior/PWD ID column in v1 (amended 2026-12-25 — optional `id_type`/`id_number` on `discounts`; see §0); keep all records in v1.
-  - **Security and accounts:** password minimum 8 characters, no forced rotation; 8-hour idle timeout + sign out at shift end; Owner sets a temporary password and the staff member is forced to change it on first sign-in; Owner MFA deferred; Manager can edit menu/prices; remakes recorded by Cashier/Manager/Owner and marked Done by Barista/Owner; Claimed marked by Owner/Manager/Cashier.
-  - **UX:** English-only UI; first name asked once at order start/review; cart preview shows Subtotal only (discount breakdown on the Placed order screen); Manager bottom nav includes Menu; resolved all open UX items.
-  - **Tests:** Vitest + Playwright approved (install in Slice 1); integration tests run on the dev Supabase project with unique run IDs + cleanup; Playwright MCP available for interactive checks; Net Sales formula confirmed; Top 5 = top 5 in the selected period; refund rounding example + AUTH-07/AUTH-08 tests added.
-  - **Operations:** no fixed stock count schedule (Owner/Manager anytime); WiFi-down fallback is manual paper; backups are encrypted SQL files in the Owner's cloud drive with 2FA and restricted access; prices from the owner list were confirmed as the current baseline on 2026-12-25 (see §0).
-- Approved **Gate 5 plan (recorded 2026-12-25 in `docs/implementation-plan.md`):** 9 vertical slices (auth → menu → order → payment → queue → refund → inventory → reports → hardening), the detailed Slice 1 scope, and the one-time Owner seed script approach.
-- Updated all affected docs (see §4). No code, schema, migrations, or tests created.
+### Verified this session (exact commands / results)
 
-## 2. Confirmed facts
+- `npm run typecheck` — pass.
+- `npm run lint` — pass (0 errors, 0 warnings).
+- `npm run build` — pass; routes `/`, `/home`, `/set-password`, `/sign-in`, `/users` are dynamic (`ƒ`), proxy detected.
+- `npm test` — **5 files, 73 tests passed** (last-owner integration test needs the dev DB to have no other active Owner; verified green on the clean dev DB after E2E test owner cleanup).
+- `npm run test:e2e` (run as `PLAYWRIGHT_BASE_URL=http://localhost:3000 npx playwright test --reporter=line`, plus `OWNER_EMAIL`/`OWNER_TEMP_PASSWORD` set to a freshly seeded fake Owner, against `npm start` production build) — **3 passed**. No CI configured.
+- `npm run db:migrate` — initial migration applied to dev; second run "Migrations applied." (no pending).
+- `npm run seed:owner` — with fake Owner env vars, created exactly one Owner; second run refused ("An active Owner already exists. Seed refused.", exit 1). Test Owner's Auth user + row + audits were removed afterward.
+- Manual security checks: Supabase public signup probe returned `signup_disabled`; production-build cookie probe showed `bb_idle` `httpOnly=true secure=true sameSite=Lax path=/ maxAge=28800s` and Supabase auth cookie `secure=true sameSite=Lax path=/ httpOnly=false` (library default); secret scan of 104 source/doc/`.next/static` files with the secret key, DB URL and DB password found **0 hits**; `.env.local` confirmed gitignored; Data API/lockdown covered by integration test.
+- **Dev database clean-up:** after the tests, the fake test identities and their audit rows were removed. The owner then seeded the real dev Owner with `npm run seed:owner` (owner-reported; not re-verified here, and no real credentials are recorded in docs).
+
+### Not done / deferred
+
+- **Committed and pushed** 2026-12-26 after owner approval. `AGENTS.md` includes the `next dev`-generated Next.js agent-rules block (kept in the commit to keep the tree clean).
+- No application code for Slice 2+ yet.
+- Supabase **production** project, manual backup/restore procedure + restore drill, Owner MFA, and CI are deferred as previously agreed (backup procedure + prod project before go-live; Slice 9 drill).
+- The real dev Owner seed was done by the owner (owner-reported, not re-checked here).
+- E2E requires `npx playwright install chromium` on a new machine; it needs a freshly seeded Owner whose `must_change_password=true` (i.e., seed the fake test Owner right before running; suite restores that state afterward).
+
+### Slice 1 acceptance evidence (IP1-01..10)
+
+- **IP1-01** valid staff sign-in, role home, generic wrong-credential error — E2E tests 1–3; sign-in action code.
+- **IP1-02** forced password change (min 8) blocks app screens/actions until done — E2E (owner + staff, mismatch error, `/home` redirect back); integration `must_change_password` redirect.
+- **IP1-03** Owner-only user management; non-owners denied on the server — unit permission matrix; integration direct action calls redirect (`/set-password` first, then `/home?denied=1`); E2E `/users` Not allowed for Barista.
+- **IP1-04** create/role change/reset/deactivate/reactivate audit rows in same transaction, no passwords in audit — integration `users.test.ts` asserts each action + audit payloads; `security.test.ts` proves rollback.
+- **IP1-05** last active Owner cannot be deactivated/demoted/removed — integration `users.test.ts` (and `FOR UPDATE` owner locking in `users/actions.ts`); no delete action exists.
+- **IP1-06** inactive/missing profile denied even with valid Auth session; deactivation bans Auth — integration `getActor` + sign-in refusal while deactivated; E2E deactivate/reactivate UI flow.
+- **IP1-07** 8-hour idle timeout requires sign-in again; sign-out on every screen — unit idle boundary tests; proxy + cookie probe; E2E cookie-removal timeout redirect/notice + sign-out from app shell and set-password.
+- **IP1-08** Data API locked down for publishable key — integration `security.test.ts` (RLS, grants, REST request).
+- **IP1-09** one-time Owner seed creates Owner with temp password/flag, refuses second active Owner, no secrets printed — manual seed run + refusal; code.
+- **IP1-10** secret key/DB URL never in browser bundle or `NEXT_PUBLIC_*` — server-only modules + static secret scan 0 hits + build.
+
+## 1. Confirmed facts and rules (reference only)
 
 | Area | Confirmed |
 |---|---|
-| Business | BigBrew milk tea shop; **one branch**; **staff-only** system |
-| People | Owner (off-site), Manager, Cashier, Barista; each has their own phone |
-| Devices | Phones; **WiFi at the counter**; no offline mode; WiFi-down fallback = manual paper, records entered when connected |
-| Current process | Paper-based; no computer at the counter |
-| Menu | 5 categories, 46 flavors, 2 sizes, 8 paid add-ons; one included add-on per category |
-| Prices | Milk Tea / Fruit Tea / Ice Coffee / HotBrew: ₱29 Medio / ₱39 Grande; Praf: ₱49 / ₱59; **confirmed current baseline** (owner clarification 2026-12-25), Owner/Manager can still update in the system |
-| Order options | Sugar 25/50/75/100%; Fruit Tea tea/water; **per-drink** note; **first name required, asked once per order** |
-| Payment | Cash + GCash static QR; cashier visually checks the screenshot; **no server verification**; label "manually marked as paid" |
-| Discount | Senior/PWD 20% on the whole order, including add-ons; Cashier/Manager/Owner applies; **optional** ID type (`senior`/`pwd`) + number stored only on `discounts` when provided; never in audit logs, reports, CSV, or logs; no ID image (owner-approved 2026-12-25) |
-| Money | Integer centavos; discount first, then truncate the final total; all payment methods |
-| Order status | Fulfillment: Placed → Paid → Preparing → Ready → Claimed; Cancelled before payment. Money/refund state derived separately: Unpaid, Paid, Partially Refunded, Refunded |
-| Permissions | Preparing/Ready and remake Done: Barista/Owner. Claimed: Owner/Manager/Cashier. Remake recorder: Cashier/Manager/Owner. Menu/prices: Owner/Manager. Users: Owner only |
-| Refund/remake | Per drink (unit); partial refund = truncated discounted drink price; the refund completing a full refund equals `payable − already refunded` with remainder on the last refund line (can exceed ₱1 for multi-drink orders); cash only; refunds after Claimed need Manager/Owner approval; remake default remedy, task Pending → Done on barista queue; per-task qty `1..ordered qty`, no cumulative cap |
-| Accounts/session | Password min 8 chars, no forced rotation; Owner temp password + forced password change on first sign-in (`must_change_password`); 8-hour idle timeout + sign out at shift end; no public signup; Owner MFA deferred |
-| UI language | English only |
-| Inventory | Ingredient-level; manual stock movements; units pack/bottle/piece; **whole integer units only**; **negative stock blocked**; free-text reasons (required except Stock In); no fixed count schedule; no auto-deduct; no cost tracking |
-| Reports | Sales summary, top 5 in selected period, peak times, top by category, low/out of stock, stock log; CSV/print; **no profit**; **Net Sales = Gross Sales − Discounts − Truncation − Refunds** |
-| Retention | Keep all records in v1; no auto-delete or archive |
-| Architecture | Modular monolith |
-| Stack | Next.js + TypeScript + Tailwind CSS |
-| Auth and DB access | Supabase Auth + `@supabase/ssr`; Drizzle ORM + `drizzle-kit`; server-side role checks; Supabase Data API locked down (ADR-007) |
-| Database | Supabase Free PostgreSQL (separate development and production projects) |
-| Hosting | Vercel Hobby; free `*.vercel.app` domain; custom domain deferred |
-| Backups | Manual SQL exports: encrypted SQL file in the Owner's cloud drive with 2FA and restricted access; weekly + before migrations/major deploys; restore drill required before go-live |
-| Testing | Vitest + Playwright approved (not installed); integration tests on dev Supabase project only; synthetic/fake data only |
+| Business | BigBrew milk tea shop; **one branch**; **staff-only** system; Owner (off-site), Manager, Cashier, Barista each use their own phone |
+| Devices/connectivity | Phones; WiFi at the counter; no offline mode; WiFi-down fallback = manual paper (entered when connected) |
+| Menu | 5 categories, 46 flavors, 2 sizes, 8 paid add-ons; one included add-on per category. Prices (confirmed baseline 2026-12-25): Milk Tea / Fruit Tea / Ice Coffee / HotBrew ₱29 Medio / ₱39 Grande; Praf ₱49 / ₱59; Owner/Manager can edit in-app |
+| Order options | Sugar 25/50/75/100%; Fruit Tea Tea-Based/Water-Based; per-drink note; first name required and asked once per order |
+| Payment | Cash + GCash static QR; cashier visually checks the screenshot; **manual** ("manually marked as paid"); no server payment verification |
+| Discount | Senior/PWD 20% on whole order incl. add-ons; Cashier/Manager/Owner applies; optional `discounts.id_type`/`id_number` stored only on `discounts`; never in audit logs/reports/CSV/logs; no ID image |
+| Money | Integer centavos; discount first, then truncate final total; store exact_total, payable, rounding_adjustment |
+| Order state | Fulfillment: Placed → Paid → Preparing → Ready → Claimed; Cancelled before payment. Money/refund state separate: Unpaid, Paid, Partially Refunded, Refunded |
+| Refund/remake | Per drink (unit); partial refund = truncated discounted drink price; final refund completing full refund = `payable − already refunded`, remainder on last refund line (can exceed ₱1); cash only; after Claimed needs Manager/Owner; remake default remedy, `Pending → Done` by Barista/Owner; per-task qty `1..ordered qty`, no cumulative cap |
+| Accounts/session | Password min 8, no forced rotation; Owner temp password + forced first change; 8-hour idle timeout + sign out at shift end; no public signup; Owner MFA deferred |
+| Inventory | Ingredient-level manual movements; whole integer units; negative stock blocked; free-text reasons (required except Stock In); no fixed count schedule; no auto-deduct; no cost tracking |
+| Reports | Sales summary, Top 5 in selected period, peak times, top category, low/out of stock, stock log; CSV/print; **no profit**; **Net Sales = Gross Sales − Discounts − Truncation − Refunds** |
+| Retention | Keep all records in v1; no auto-delete/archive |
+| Stack | Next.js + TypeScript + Tailwind + Supabase Auth + PostgreSQL (Supabase Free) + Drizzle ORM; modular monolith; Vercel Hobby when deployed |
+| Backups | Manual encrypted SQL file in Owner's cloud drive with 2FA + restricted access; weekly + before migrations/major deploys; restore drill before go-live |
 
-## 3. Repository and implementation state
+## 2. Repository and implementation state
 
-- Repository: documentation only. No application code, package manifest, test tooling, schema, or migrations.
-- Git: `BigBrew_Project` is now its **own Git repository** (`main`, root commit `c2a732f`: `AGENTS.md`, `docs/`, `.gitignore`; no secrets). No remote yet. The home folder `C:\Users\micha` still has its own unrelated changes; never commit those here.
-- Database: Supabase Free **development project created**; `.env.local` has the dev keys (not committed). Connection not yet tested (no app code). Production project not created yet.
-- Hosting/deployment: not set up yet.
-- Backups: not implemented; restore procedure not written or tested.
-- Payment provider integration: none (manual recording only).
-- Application tests: none — no application code exists. Vitest + Playwright are approved; installation starts with the Slice 1 scaffold.
-- Security controls: planned in `security.md`; none implemented or verified yet.
+- **Git:** repository `C:\Users\micha\Downloads\BigBrew_Project` (own repo, `main`), remote `origin https://github.com/Hermione158/BigBrew.git`. Earlier commits (`c2a732f`, `7a05a17`, `6140cb5`) pushed docs/tooling prerequisites; Slice 1 committed and pushed 2026-12-26 (`README.md`, `drizzle*`, `scripts/`, `src/`, `tests/`, configs, `package*.json`, `.gitignore`, `AGENTS.md` generated block, docs). `.env.local` is ignored and never staged.
+- **Local env names:** `NEXT_PUBLIC_SUPABASE_URL`, `NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY`, `SUPABASE_SECRET_KEY`, `DATABASE_URL` (transaction pooler 6543 + `?sslmode=require`). No secrets are recorded in docs.
+- **Development Supabase project:** created 2026-12-25 (`bigbrew-dev`), public signup disabled (verified `signup_disabled`), automatic RLS/table grants off, Data API on but blocked for app tables via grants + RLS.
+- **Production Supabase project:** not created (deferred).
+- **Hosting/deployment/backups:** not set up (deferred).
+- **Test tooling:** installed; browser binaries on this machine only. No CI.
 
-## 4. Documentation changed or created in the 2026-12-24 session
+## 3. Documentation changed this session (2026-12-26)
 
-Updated:
+- `docs/PROGRESS.md` — rewritten as this handoff.
+- `docs/TODO.md` — Slice 1 checked off; next Slice 2; prerequisites statuses.
+- `docs/PLAN.md` — Gate 6 status updated (Slice 1 complete, Slice 2 next) and stale "do not scaffold" approval line updated.
+- `docs/implementation-plan.md` — §4 prerequisite checkboxes updated for completed dev setup; production project and backup procedure remain open.
+- `README.md` — replaced scaffold boilerplate with BigBrew setup/commands (no secrets).
 
-- `docs/specifications/data-model.md` (v0.2) — removed `settings` (17 tables); added `users.must_change_password`; `customer_first_name` required; refund allocation rule with example; closed all §8 schema decisions.
-- `docs/specifications/security.md` (v0.2) — password/session/account/MFA decisions; role matrix updates; negative stock block; backup storage; WiFi fallback; §11 decisions.
-- `docs/specifications/ux-flows.md` (v0.2) — English-only UI; first name asked once at order start/review; cart preview Subtotal only; Manager nav Menu; remake cap; resolved all UX items.
-- `docs/specifications/test-strategy.md` (v0.2) — tooling approved; dev Supabase project; Net Sales/Top 5; stock reasons; REF-03 rounding example; AUTH-07/AUTH-08; §7 remaining only backup drill.
-- `docs/specifications/payments-discounts-refunds.md` (v0.3) — added BR-REF-010..012 and AC-PAY-013/014; resolved open questions.
-- `docs/specifications/inventory.md` (v0.2) — added BR-INV-008..011; updated validation/retention; resolved open questions.
-- `docs/specifications/reports.md` (v0.2) — confirmed Net Sales formula and Top 5 in selected period; resolved retention.
-- `docs/specifications/menu-and-ordering.md` (v0.3) — Manager menu edit; required first name asked once; Claimed roles.
-- `docs/specifications/roles-permissions.md` (v0.4) — matrix update; BR-AUTH-011..015; AC-AUTH-011..014; data requirements; open questions resolved.
-- `docs/specifications/requirements-register.md` — statuses, rules, traceability, remaining open list.
-- `docs/decisions/004-money-and-refund-rules.md` — dated amendment for the refund allocation rounding rule.
-- `docs/PLAN.md` — Gate 4 complete / Gate 5 next; confirmed decisions rows; refund rounding; NFR language/retention; BB-DEC-009/010 closed; BB-DEC-020 added; remaining open items; SDLC status.
-- `docs/TODO.md` — rewritten for Gate 5 plan, prerequisites, Slice 1, remaining confirmations, and resolved reference.
-- `docs/PROGRESS.md` — this handoff.
+No spec, ADR, or scope decision changed this session.
 
-Gate 5 plan created 2026-12-25: `docs/implementation-plan.md`.
+## 4. Tests and verification status (cumulative)
 
-## 5. Tests and verification
+- Application tests/lint/typecheck/build: pass (see §0 for counts and commands).
+- Security controls implemented and tested on dev: RLS/revoke/Data API lockdown, active-profile gating, idle signed cookie, generic sign-in errors, server-side permission checks, audit rows without secrets, last-Owner guard, Auth bans on deactivate, secure production cookies, secret scan clean.
+- Not verified: real-device shop workflow; production Supabase/Vercel deployment; backup/restore drill; Supabase project-level session settings beyond public signup + cookie flags; Owner MFA (deferred).
 
-- Application tests: none run — no application code or test runner installed.
-- Lint/type checks/build: none run.
-- Documentation check: manual edits applied with grep checks for leftover "Open"/Taglish strings in the Gate 4 docs; no automated docs check.
-- Security verification: none. Data API lockdown, role checks, transactions, idempotency, and backup restore are planned only and must be tested once implemented.
-- Shop workflow verification: owner confirmations this session (see §1); no new shop observation.
-- Price list: **confirmed** as the current baseline by the owner on 2026-12-25 (owner-provided list; HotBrew names from printed board as instructed). Owner/Manager can still update prices in the system.
-- Senior/PWD ID record-keeping: **optional** (owner-approved 2026-12-25) — `discounts.id_type` + `id_number`, stored only on the discount, excluded from audit logs/reports/CSV/logs; not yet verified with an accountant (compliance requirement not assessed, capture is available if needed).
+## 5. Open questions and blockers
 
-## 6. Open questions and blockers
-
-Owner/business (soft, not blocking Gate 5 documentation):
+Owner/business (soft, not blocking Slice 2 planning):
 
 - "Rev Velvet" spelling; whether the Crush Oreo add-on is still current.
 - Report priority order.
 
-Before implementation:
+Before go-live (Gate 8):
 
-- [x] Record the Gate 5 plan in `docs/implementation-plan.md` (done 2026-12-25).
-- [x] Initialize `BigBrew_Project` as its own Git repository (done 2026-12-25; `main`, root commit `c2a732f` with docs + `.gitignore` only).
-- [x] Dev Supabase Free project created; `.env.local` filled (gitignored) + `.env.example` committed (2026-12-25). Uses new key names: `NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY` + `SUPABASE_SECRET_KEY`; `DATABASE_URL` = transaction pooler (6543) + `?sslmode=require`.
-- [ ] Create the Supabase Free production project (not needed until go-live prep).
-- [ ] Write and test the manual backup restore procedure before go-live.
-- [ ] Install approved test tooling during the Slice 1 scaffold.
+- [ ] Create the Supabase Free production project; configure env on Vercel; apply migrations explicitly (never auto-run on build).
+- [ ] Write and test the manual encrypted backup + restore procedure (restore drill in Slice 9).
+- [ ] Seed production Owner with real values via `npm run seed:owner` env vars (never committed).
 
-No application code or schema until the prerequisites are set up.
+Immediate:
 
-## 7. Recommended next task
+- [x] Owner approval to **commit and push Slice 1** (done 2026-12-26).
+- [x] Seed the real dev Owner (`OWNER_NAME`, `OWNER_EMAIL`, `OWNER_TEMP_PASSWORD` env → `npm run seed:owner`); owner reported done 2026-12-26. First sign-in check is optional for the owner to confirm.
 
-1. **Prerequisites:** initialize the project's own Git repo; create Supabase dev + prod projects; configure `.env.local` (names in `docs/implementation-plan.md` §4).
-2. **Slice 1 (from `docs/implementation-plan.md` §5):** scaffold Next.js + TypeScript + Tailwind + Drizzle + `@supabase/ssr` + Vitest/Playwright; initial migration (`users`, `audit_logs`, RLS lockdown); first Owner seed script; sign-in; forced password change; Owner user management; permission helper; tests.
-3. Confirm implementation choices noted in `implementation-plan.md` §7 before adding any dependency (validation library, script runner, session-idle enforcement).
+## 6. Recommended next task
 
-## 8. Session handoff
+1. Start **Slice 2 — Menu catalog and menu/price management** (`docs/implementation-plan.md` §5 Slice 2): migration for `categories`, `products`, `price_rules`, `add_ons`, `included_add_ons` (plus enum/indexes/RLS lockdown), owner-confirmed menu seed, Owner/Manager menu screens + audit, server permission checks, tests. Read only the Slice 2 plan and `menu-and-ordering.md`/relevant specs next session.
+
+## 7. Session handoff
 
 ### Start here next session
 
-Read `AGENTS.md`, `docs/PLAN.md`, this file, and `docs/TODO.md`. Open `docs/implementation-plan.md` for the current slice and only the spec relevant to the task; do not load every spec by default.
-
-### Current phase and task
-
-- Phase: Gate 5 complete — prerequisites before Gate 6 (Slice 1).
-- Task: complete prerequisites (own Git repo, Supabase dev/prod projects, `.env.local`), then start Slice 1 per `docs/implementation-plan.md`.
+Read `AGENTS.md`, `docs/PLAN.md`, this file, and `docs/TODO.md`. Then open `docs/implementation-plan.md` §5 Slice 2 and the relevant specs (`menu-and-ordering.md`, `data-model.md` §6.2, `roles-permissions.md` §3, `test-strategy.md`). Verify the actual working tree/commit state first.
 
 ### Important context to preserve
 
-- One branch; staff-only; no customer ordering, delivery, or rider features.
-- Payment is manual. Never claim server-side payment verification; label "manually marked as paid".
-- Inventory is ingredient-level and manual; whole units only; negative stock blocked; free-text reasons (required except Stock In); no fixed count schedule; no recipe auto-deduction and no cost tracking in v1.
-- Money uses integer centavos; discount first, then truncate final total; store exact_total, payable, rounding_adjustment.
-- Fulfillment status and money/refund state are separate; refunds never overwrite fulfillment history.
-- Refunds are per drink (unit). Partial refund = truncated discounted drink price; the refund completing a full refund = `payable − already refunded`, remainder on the last refund line (can exceed ₱1 for multi-drink orders). Cash only; refunds after Claimed need Manager/Owner approval.
-- Remake is the default remedy; recorded by Cashier/Manager/Owner; Pending → Done marked by Barista/Owner; per-task quantity cap `1..ordered qty`, no cumulative cap.
-- Permissions: Preparing/Ready and remake Done = Barista/Owner; Claimed = Owner/Manager/Cashier; menu/prices = Owner/Manager; users = Owner only.
-- Accounts: password min 8 chars, no forced rotation; Owner temp password + forced first-login change (`users.must_change_password`); 8-hour idle timeout + sign out at shift end; no public signup; Owner MFA deferred.
-- Senior/PWD discount: optional `discounts.id_type` (`senior`/`pwd`) + `id_number`; discount works with or without them; stored only on `discounts`; never in audit logs, reports, CSV, or logs; no ID image (owner-approved 2026-12-25).
-- English-only UI; first name required and asked once per order; `settings` table dropped (17 tables).
-- Reports: Net Sales = Gross Sales − Discounts − Truncation − Refunds; Top 5 in selected period; no profit.
-- Retention: keep all records in v1. Backups: encrypted SQL file in Owner's cloud drive with 2FA + restricted access; restore drill before go-live.
-- Stack: Next.js + TypeScript + Tailwind + Supabase Free PostgreSQL + Vercel Hobby; modular monolith; free tier only.
-- Auth/DB: Supabase Auth + Drizzle ORM; server-side role checks are the main guard; Supabase Data API locked down (RLS enabled, no permissive policies, revoke `anon`/`authenticated`); DB URL/service key server-only; migrations explicit, not auto-run on Vercel build; transaction pooler uses `prepare: false`.
-- Test tooling approved: Vitest + Playwright (install in Slice 1); integration tests on dev Supabase project only; Playwright MCP for interactive checks.
-- Approved **Gate 5 plan (recorded 2026-12-25 in `docs/implementation-plan.md`):** 9 vertical slices (auth, menu, order, payment, queue, refund, inventory, reports, hardening); Slice 1 scope = scaffold + migration (`users`, `audit_logs`, RLS) + first Owner seed script + sign-in + forced password change + Owner user management + permission helper + tests.
-- Prices: owner-provided product list and prices are the confirmed current baseline (2026-12-25); only HotBrew product/flavor names follow the printed board as instructed. Owner/Manager can still update prices in the system; old orders keep snapshots.
-- Confidential ingredient data, real customer records, costs, and secrets must stay out of the repository and docs.
-
-### Next concrete action
-
-Complete prerequisites (own Git repo, Supabase dev/prod projects, `.env.local`), then start Slice 1 as detailed in `docs/implementation-plan.md`.
+- One branch; staff-only; no customer ordering, delivery, rider, courier, or live tracking in scope.
+- Payment is manual; label "manually marked as paid"; never claim server payment verification.
+- Money in integer centavos; discount first then truncate final total; Net Sales formula above.
+- Fulfillment state and money/refund state are separate; refunds never overwrite fulfillment history.
+- Permissions (full matrix in `src/lib/permissions.ts`): Preparing/Ready + remake Done = Barista/Owner; Claimed = Owner/Manager/Cashier; menu/prices = Owner/Manager; users = Owner only; on the server always.
+- Accounts: password min 8, no forced rotation, temp password + forced first change, 8-hour idle timeout, no public signup, Owner MFA deferred.
+- Data API lockdown pattern for every new table migration: enable RLS with no permissive policies + revoke all from `anon`, `authenticated`; app DB access is server-only via Drizzle using `DATABASE_URL`.
+- Keep `max_pipeline: 1` on the postgres.js client; without it, concurrent queries hang through the Supabase transaction pooler.
+- Integration tests use the dev Supabase project only, unique run IDs, and cleanup; E2E uses a freshly seeded Owner and restores/cleans up test data. Use fake data only; never real staff/customer data.
+- Senior/PWD optional `id_type`/`id_number` only on `discounts`; never in audit logs, reports, CSV, or logs.
+- Secrets (`SUPABASE_SECRET_KEY`, `DATABASE_URL`, temporary passwords) never go in code, docs, audit data, logs, or commits.
+- Do not commit, push, deploy, or run production migrations without explicit approval. Never commit `.env.local`.
 
 ### Current verification status
 
-Documentation only. No application tests, migrations, security checks, payment transactions, backups, or deployments have been run.
+Slice 1 verified per §0 (typecheck, lint, build, 73 Vitest tests, 3 Playwright E2E tests against production build, migration applied/idempotent, seed refusal checked, signup disabled, cookie flags, secret scan 0 hits). Fake test identities were removed after testing; the owner then reported seeding the real dev Owner (not re-verified here). Slice 1 is committed and pushed. All other slices and production setup remain unverified/not started.
