@@ -26,6 +26,7 @@ Requirements: Node.js 24+ (developed on Node 26), npm, and a Supabase developmen
    npm run seed:owner
    ```
 
+4. Seed the confirmed menu: `npm run seed:menu` (safe to rerun; existing rows are not overwritten).
 5. Start the app: `npm run dev` and open http://localhost:3000
 
 ## Commands
@@ -41,6 +42,7 @@ Requirements: Node.js 24+ (developed on Node 26), npm, and a Supabase developmen
 | `npm run db:generate` | Generate a Drizzle migration from schema changes |
 | `npm run db:migrate` | Apply pending migrations |
 | `npm run seed:owner` | One-time first Owner seed |
+| `npm run seed:menu` | Seed the confirmed menu catalog (fills only missing rows; safe to rerun) |
 
 For `npm run test:e2e`, set `OWNER_EMAIL` and `OWNER_TEMP_PASSWORD` in the shell to the freshly seeded Owner's sign-in details. The suite restores that Owner's temporary password and removes the staff account it creates, so it can be run again. Use the dev project only; never real staff or customer data.
 

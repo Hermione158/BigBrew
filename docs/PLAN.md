@@ -2,7 +2,7 @@
 
 - **Project name:** BigBrew POS and Inventory System
 - **Document status:** Baseline v1 — owner-confirmed 2026-12-22; Gate 2–3 decisions approved 2026-12-23; BB-DEC-019 (Supabase Auth + Drizzle ORM) approved 2026-12-24; Gate 4 outputs reviewed and decisions approved 2026-12-24; Gate 5 plan recorded 2026-12-25; price baseline confirmed and optional Senior/PWD ID capture approved 2026-12-25
-- **Last updated:** 2026-12-25
+- **Last updated:** 2026-12-26
 - **Project phase:** Gates 0–5 complete; prerequisites before Gate 6 (Slice 1)
 - **Project type:** Self-project for capstone preparation (no fixed deadline)
 
@@ -24,7 +24,7 @@ Current real-world setup:
 ### 2.1 In scope (Must)
 
 - Staff authentication and role-based access: Owner, Manager, Cashier, Barista.
-- Menu catalog: 5 categories, 46 flavors, 2 sizes, 8 paid add-ons, category-based pricing, one included add-on per category.
+- Menu catalog: 5 categories, 46 flavors, 2 sizes, 8 paid add-ons, category-based pricing, one included add-on per category. Whipped Cream is included-only for Praf (not a paid extra) — ADR-008.
 - Order creation: category → flavor → size → sugar level → Fruit Tea base (tea/water) → add-ons → first name → per-drink note (ice) → quantity.
 - Price calculation, including the free included add-on and paid extra add-ons.
 - Senior/PWD 20% discount on the whole order, applied by the cashier after a physical ID check.
@@ -242,9 +242,10 @@ Unpaid → Paid → Partially Refunded → Refunded
 
 ### Remaining open items
 
-- Confirm the "Rev Velvet" spelling and whether the Crush Oreo add-on is still current.
 - Confirm the report priority order.
 - Write and test the manual backup restore procedure before go-live (encrypted SQL file in the Owner's cloud drive with 2FA).
+
+Resolved 2026-12-26: "Red Velvet" is the correct spelling; Crush Oreo is still current; Whipped Cream is included-only for Praf (`add_ons.is_extra = false`, 9 add-on rows = 8 paid extras + Whipped Cream; ADR-008).
 
 ## 9. SDLC status
 
@@ -256,7 +257,7 @@ Unpaid → Paid → Partially Refunded → Refunded
 | Gate 3 — Architecture and technology decisions | ✅ Complete — ADR-006 accepted 2026-12-23 |
 | Gate 4 — Data, security, and experience design | ✅ Complete — owner review 2026-12-24; decisions approved |
 | Gate 5 — Implementation planning | ✅ Complete — 9 slices + Slice 1 scope approved 2026-12-24; recorded in `docs/implementation-plan.md` 2026-12-25 |
-| Gate 6 — Implementation | 🔄 In progress — Slice 1 (auth, roles, staff accounts) implemented and verified on dev 2026-12-26; Slice 2 next |
+| Gate 6 — Implementation | 🔄 In progress — Slice 1 committed/pushed 2026-12-26; Slice 2 approved, committed/pushed 2026-12-26; Slice 3 (order creation and pricing) next |
 | Gate 7 — Verification | ⬜ Not started |
 | Gate 8 — Deployment and operation | ⬜ Not started |
 

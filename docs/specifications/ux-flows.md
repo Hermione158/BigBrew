@@ -142,7 +142,7 @@ Wireframe — order review:
 +----------------------------------+
 ```
 
-Notes: price and total examples above follow the owner-confirmed price list (confirmed baseline 2026-12-25); the server is the source of truth. First name is required and asked once per order. "Rev Velvet" spelling and "Crush Oreo" add-on remain open in `menu-and-ordering.md`.
+Notes: price and total examples above follow the owner-confirmed price list (confirmed baseline 2026-12-25); the server is the source of truth. First name is required and asked once per order. Whipped Cream is included-only for Praf (never a paid extra); confirmed 2026-12-26 in `menu-and-ordering.md` and ADR-008.
 
 ## 6. Flow C — Discount and manual payment
 

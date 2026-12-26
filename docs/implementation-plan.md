@@ -119,7 +119,7 @@ Notes:
 
 **Acceptance criteria:**
 
-- **IP2-01:** Menu shows the confirmed 5 categories, 46 flavors, 2 sizes, 8 add-ons, and one free included add-on per category (5 included mappings). *(AC-MENU-001/004)*
+- **IP2-01:** Menu shows the confirmed 5 categories, 46 flavors, 2 sizes, 8 paid extras + included-only Whipped Cream (9 add-on rows), and one free included add-on per category (5 included mappings). *(AC-MENU-001/004; ADR-008)*
 - **IP2-02:** Owner and Manager can update a price, availability, or add-on; the change is audited (actor, before/after); Cashier and Barista are denied by the server. *(AC-AUTH-012, BB-FR-002)*
 - **IP2-03:** Price is per category + size; same-named flavors/add-ons in different categories remain distinct (`UNIQUE(category_id, name)`; add-on names separate). *(BR-MENU-001/007)*
 - **IP2-04:** Inactive categories/flavors/add-ons are hidden from the ordering menu read; no delete action exists.
@@ -355,9 +355,14 @@ Confirmed 2026-12-25:
 - The owner-provided product list and prices are the confirmed current baseline; only HotBrew product/flavor names follow the printed board as instructed. Owner/Manager can still edit prices in the system; old orders keep snapshot prices.
 - Senior/PWD ID capture is optional: `discounts.id_type` (`senior`/`pwd`) and `discounts.id_number` are stored only on the discount when provided; the discount applies with or without them; never in audit logs, reports, CSV, or logs; no ID image.
 
+Confirmed 2026-12-26:
+
+- "Red Velvet" is the correct spelling (not "Rev Velvet").
+- Crush Oreo is still current (₱15).
+- Whipped Cream is included-only for Praf, not a paid extra: 9 `add_ons` rows = 8 paid extras + Whipped Cream (`is_extra = false`).
+
 Still open:
 
-- "Rev Velvet" spelling and whether Crush Oreo is still current — owner confirmation.
 - Report priority order — owner confirmation (does not block Slice 8 defaults).
 - Backup restore procedure and drill — before go-live (Slice 9).
 - Implementation choices to confirm at the start of the relevant slice (explain before adding any dependency):

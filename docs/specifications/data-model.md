@@ -188,6 +188,7 @@ Indexes: `(entity_type, entity_id)`, `(created_at)`, `(actor_id)`. Append-only; 
 | `id` | `uuid` | PK |
 | `name` | `text` | Required, unique; add-on names are separate from flavor names |
 | `price_centavos` | `integer` | Required, `CHECK (price_centavos >= 0)` |
+| `is_extra` | `boolean` | Default `true`; `true` = offered as a paid extra, `false` = included-only (for example Whipped Cream for Praf) |
 | `is_active` | `boolean` | Default `true`; inactive add-on hidden from new orders |
 | `created_at` / `updated_at` | `timestamptz` | Default `now()` |
 
@@ -199,7 +200,7 @@ Indexes: `(entity_type, entity_id)`, `(created_at)`, `(actor_id)`. Append-only; 
 | `addon_id` | `uuid` | Required FK → `add_ons.id`, `RESTRICT` |
 | `created_at` | `timestamptz` | Default `now()` |
 
-- The PK enforces **one included add-on per category** (BR-MENU-002). Included add-ons are free; extra add-ons are paid.
+- The PK enforces **one included add-on per category** (BR-MENU-002). Included add-ons are free; extra add-ons are paid. Only add-ons with `is_extra = true` appear as paid extra choices; an included-only add-on (`is_extra = false`, e.g. Whipped Cream for Praf) appears only as a category's included add-on (ADR-008).
 - The order snapshots each selected add-on in `item_add_ons`; later changes do not affect old orders.
 
 ### 6.3 Orders and line items

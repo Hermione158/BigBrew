@@ -44,17 +44,28 @@ describe.skipIf(!hasEnv)('development Supabase security and data access', () => 
   }
 
   it('enables RLS and revokes anon/authenticated table privileges', async () => {
+    const appTables = [
+      'users',
+      'audit_logs',
+      'categories',
+      'products',
+      'price_rules',
+      'add_ons',
+      'included_add_ons',
+    ];
     const rls = await db.execute(sql`
       select relname, relrowsecurity from pg_class
-      where relname in ('users', 'audit_logs') and relnamespace = 'public'::regnamespace
+      where relname in ('users', 'audit_logs', 'categories', 'products', 'price_rules', 'add_ons', 'included_add_ons')
+        and relnamespace = 'public'::regnamespace
     `);
     const rows = rls as unknown as Array<{ relname: string; relrowsecurity: boolean }>;
-    expect(rows).toHaveLength(2);
+    expect(rows).toHaveLength(appTables.length);
     expect(rows.every((r) => r.relrowsecurity)).toBe(true);
 
     const grants = await db.execute(sql`
       select count(*)::int as count from information_schema.role_table_grants
-      where table_schema = 'public' and table_name in ('users', 'audit_logs')
+      where table_schema = 'public'
+        and table_name in ('users', 'audit_logs', 'categories', 'products', 'price_rules', 'add_ons', 'included_add_ons')
         and grantee in ('anon', 'authenticated')
     `);
     const grantRows = grants as unknown as Array<{ count: number }>;
@@ -64,7 +75,16 @@ describe.skipIf(!hasEnv)('development Supabase security and data access', () => 
   it('blocks the Supabase Data API with the publishable key', async () => {
     const base = process.env.NEXT_PUBLIC_SUPABASE_URL!.replace(/\/$/, '');
     const key = process.env.NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY!;
-    for (const table of ['users', 'audit_logs']) {
+    const appTables = [
+      'users',
+      'audit_logs',
+      'categories',
+      'products',
+      'price_rules',
+      'add_ons',
+      'included_add_ons',
+    ];
+    for (const table of appTables) {
       const res = await fetch(`${base}/rest/v1/${table}?select=id`, {
         headers: { apikey: key, Authorization: `Bearer ${key}` },
       });

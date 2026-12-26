@@ -13,6 +13,7 @@ const ROLE_LABEL = {
 export default async function AppLayout({ children }: { children: React.ReactNode }) {
   const actor = await requireActor();
   const isOwner = can(actor.role, 'manage_users');
+  const canManageMenu = can(actor.role, 'manage_menu');
 
   return (
     <div className="mx-auto flex w-full max-w-2xl flex-1 flex-col">
@@ -42,6 +43,11 @@ export default async function AppLayout({ children }: { children: React.ReactNod
         <Link href="/home" className="flex min-h-12 flex-1 items-center justify-center text-sm font-medium">
           Home
         </Link>
+        {canManageMenu ? (
+          <Link href="/menu" className="flex min-h-12 flex-1 items-center justify-center text-sm font-medium">
+            Menu
+          </Link>
+        ) : null}
         {isOwner ? (
           <Link href="/users" className="flex min-h-12 flex-1 items-center justify-center text-sm font-medium">
             Users

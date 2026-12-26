@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { parsePesosToCentavos, PRODUCT_SUBGROUPS } from './menu/shared';
 import { ROLES } from './permissions';
 
 // Supabase Auth uses bcrypt, which only considers the first 72 bytes.
@@ -22,8 +23,20 @@ export const setPasswordSchema = z
     path: ['confirmPassword'],
   });
 
+// First names can be short (e.g. "MJ", "Ed", "Jo"), but must be real letters, not digits or symbols.
+export const nameSchema = z
+  .string()
+  .trim()
+  .min(1, 'Enter the staff name.')
+  .max(100, 'Name is too long.')
+  .regex(
+    /^[\p{L}\p{M} .'-]+$/u,
+    'Name can only contain letters, spaces, periods, hyphens, and apostrophes.',
+  )
+  .refine((value) => (value.match(/\p{L}/gu) ?? []).length >= 2, 'Enter a real name (at least 2 letters, no numbers).');
+
 export const createStaffSchema = z.object({
-  name: z.string().trim().min(1, 'Enter the staff name.').max(100, 'Name is too long.'),
+  name: nameSchema,
   email: z.string().trim().toLowerCase().pipe(z.email('Enter a valid email address.')),
   role: z.enum(ROLES),
   temporaryPassword: passwordSchema,
@@ -31,7 +44,7 @@ export const createStaffSchema = z.object({
 
 export const updateStaffSchema = z.object({
   userId: z.uuid(),
-  name: z.string().trim().min(1, 'Enter the staff name.').max(100, 'Name is too long.'),
+  name: nameSchema,
   role: z.enum(ROLES),
 });
 
@@ -41,6 +54,85 @@ export const resetPasswordSchema = z.object({
 });
 
 export const userActionSchema = z.object({ userId: z.uuid() });
+
+const menuNameSchema = z
+  .string()
+  .trim()
+  .min(1, 'Enter a name.')
+  .max(100, 'Name is too long.')
+  .regex(
+    /^[\p{L}\p{N} &'().-]+$/u,
+    "Name can only contain letters, numbers, spaces, and basic punctuation (&, apostrophes, periods, hyphens, parentheses).",
+  )
+  .refine((value) => /\p{L}/u.test(value), 'Name must include at least one letter.');
+
+const priceInputSchema = z
+  .string()
+  .trim()
+  .refine((value) => parsePesosToCentavos(value) !== null, 'Enter a price in pesos, up to 2 decimals.')
+  .transform((value) => parsePesosToCentavos(value)!);
+
+const displayOrderSchema = z
+  .string()
+  .trim()
+  .regex(/^\d{1,3}$/, 'Enter a whole display order from 0 to 999.')
+  .transform(Number);
+
+const subGroupInputSchema = z.enum(PRODUCT_SUBGROUPS).or(z.literal(''));
+
+export const menuCategoryUpdateSchema = z.object({
+  categoryId: z.uuid(),
+  displayOrder: displayOrderSchema,
+  isActive: z.boolean(),
+});
+
+export const menuPriceUpdateSchema = z.object({
+  priceRuleId: z.uuid(),
+  price: priceInputSchema,
+});
+
+export const menuProductCreateSchema = z.object({
+  categoryId: z.uuid(),
+  name: menuNameSchema,
+  subGroup: subGroupInputSchema,
+  isActive: z.boolean(),
+});
+
+export const menuProductUpdateSchema = z.object({
+  productId: z.uuid(),
+  name: menuNameSchema,
+  subGroup: subGroupInputSchema,
+  isActive: z.boolean(),
+});
+
+const paidExtraRequiresPrice = {
+  message: 'Paid extras need a price above 0. Untick "Offered as a paid extra" for an included-only add-on.',
+  path: ['price'],
+};
+
+export const menuAddOnCreateSchema = z
+  .object({
+    name: menuNameSchema,
+    price: priceInputSchema,
+    isExtra: z.boolean(),
+    isActive: z.boolean(),
+  })
+  .refine((value) => !value.isExtra || value.price > 0, paidExtraRequiresPrice);
+
+export const menuAddOnUpdateSchema = z
+  .object({
+    addOnId: z.uuid(),
+    name: menuNameSchema,
+    price: priceInputSchema,
+    isExtra: z.boolean(),
+    isActive: z.boolean(),
+  })
+  .refine((value) => !value.isExtra || value.price > 0, paidExtraRequiresPrice);
+
+export const menuIncludedAddOnSchema = z.object({
+  categoryId: z.uuid(),
+  addonId: z.uuid(),
+});
 
 export function firstIssue(error: z.ZodError): string {
   return error.issues[0]?.message ?? 'Please check the form and try again.';

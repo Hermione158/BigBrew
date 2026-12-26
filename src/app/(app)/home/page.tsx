@@ -1,14 +1,15 @@
 import Link from 'next/link';
 import { requireActor } from '@/lib/auth/current-user';
+import { can } from '@/lib/permissions';
 
 const ROLE_HOME = {
   owner: {
     heading: 'Owner home',
-    body: 'Orders, Queue, Stock, Reports, Menu, and Users will live here. For now, manage staff accounts in Users.',
+    body: 'Manage the menu and staff accounts here. Orders, Queue, Stock, and Reports will live here in later slices.',
   },
   manager: {
     heading: 'Manager home',
-    body: 'Orders, Queue, Stock, Reports, and Menu will live here.',
+    body: 'Manage the menu and prices here. Orders, Queue, Stock, and Reports will live here in later slices.',
   },
   cashier: {
     heading: 'Cashier home',
@@ -28,6 +29,7 @@ export default async function HomePage({
   const actor = await requireActor();
   const { denied } = await searchParams;
   const copy = ROLE_HOME[actor.role];
+  const canManageMenu = can(actor.role, 'manage_menu');
 
   return (
     <section>
@@ -38,14 +40,24 @@ export default async function HomePage({
           You do not have permission to do that.
         </p>
       ) : null}
-      {actor.role === 'owner' ? (
-        <Link
-          href="/users"
-          className="mt-6 inline-flex min-h-11 items-center rounded-lg bg-amber-700 px-4 font-medium text-white"
-        >
-          Manage users
-        </Link>
-      ) : null}
+      <div className="mt-6 flex flex-wrap gap-2">
+        {canManageMenu ? (
+          <Link
+            href="/menu"
+            className="inline-flex min-h-11 items-center rounded-lg bg-amber-700 px-4 font-medium text-white"
+          >
+            Manage menu
+          </Link>
+        ) : null}
+        {actor.role === 'owner' ? (
+          <Link
+            href="/users"
+            className="inline-flex min-h-11 items-center rounded-lg border border-stone-300 px-4 font-medium"
+          >
+            Manage users
+          </Link>
+        ) : null}
+      </div>
     </section>
   );
 }

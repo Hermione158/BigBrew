@@ -107,10 +107,12 @@ Statuses: `Approved`, `Under Review`, `Proposed`, `Deferred`, `Out of scope`. Us
 
 ## Still open
 
-- "Rev Velvet" spelling and "Crush Oreo" add-on confirmation.
+- "Red Velvet" spelling and "Crush Oreo" add-on confirmation.
 - Report priority order.
 - Backup restore procedure write-up and drill (before go-live).
 
 Resolved 2026-12-24: Gate 4 outputs reviewed; stock reasons (free text), count frequency (no fixed schedule), negative stock (block), fractional quantities (whole units only), Net Sales formula, Top 5 interpretation, remake recorder, Claimed marker, Manager menu edit, partial-refund rounding, first name (required), password policy, session timeout, account creation/reset flow, MFA for Owner (deferred), test tooling approved (Vitest + Playwright), WiFi fallback (manual paper).
 
 Resolved 2026-12-25: prices on the owner-provided list are the confirmed current baseline (only HotBrew product/flavor names follow the printed board as instructed); optional Senior/PWD ID type + number capture on `discounts` only (discount applies with or without them; never in audit logs, reports, CSV, or logs).
+
+Resolved 2026-12-26: "Red Velvet" is the correct spelling; Crush Oreo is still current; Whipped Cream is included-only for Praf (ADR-008).

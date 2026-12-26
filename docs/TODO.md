@@ -4,14 +4,13 @@
 - **Last updated:** 2026-12-26
 - **How to use:** Keep this short. Move finished items to `docs/PROGRESS.md`; do not leave completed work here.
 
-## 1. Now — Start Slice 2
+## 1. Now — Review Slice 2, then Slice 3
 
-Gate 6 in progress. **Slice 1 (auth, roles, staff accounts) is implemented, verified on the dev Supabase project, and committed/pushed 2026-12-26** (details/evidence in `docs/PROGRESS.md` §0). The real dev Owner was seeded by the owner (owner-reported).
+Gate 6 in progress. **Slice 1 (auth, roles, staff accounts) is committed/pushed.** **Slice 2 (menu catalog and menu/price management) is approved, committed/pushed** (details/evidence in `docs/PROGRESS.md` §0). Menu seeded (5 categories, 46 flavors, 2 sizes, 8 paid extras + included-only Whipped Cream, 5 inclusions). Slice 3 (order creation and pricing) is next.
 
-- [x] Commit and push Slice 1 (done 2026-12-26; `.env.local` never staged).
-- [x] Seed the real dev Owner (`OWNER_NAME`, `OWNER_EMAIL`, `OWNER_TEMP_PASSWORD` → `npm run seed:owner`); owner reported done.
-- [ ] Start **Slice 2 — Menu catalog and menu/price management** (`docs/implementation-plan.md` §5 Slice 2): migration (`categories`, `products`, `price_rules`, `add_ons`, `included_add_ons` + RLS lockdown), owner-confirmed menu seed, Owner/Manager menu screens + audits, server permissions, tests.
-- [ ] Slice 3: order creation and pricing (after Slice 2).
+- [ ] Owner review of Slice 2 (optional phone check on `/menu`), then approval to **commit and push Slice 2** (`.env.local` never staged).
+- [ ] Start **Slice 3 — Order creation and pricing** (`docs/implementation-plan.md` §5 Slice 3): active-only ordering read, integer-centavo pricing with included/paid add-ons, snapshot prices, idempotency, cancel-before-payment, tests.
+- [ ] Slice 4+: discount/payment, queue, refunds/remakes, inventory, reports, audit/hardening.
 
 ## 2. Before go-live (deferred until Slice 9/Gate 8)
 
@@ -21,14 +20,13 @@ Gate 6 in progress. **Slice 1 (auth, roles, staff accounts) is implemented, veri
 
 ## 3. Remaining owner confirmations
 
-- [ ] Confirm **"Rev Velvet" spelling** and whether the **Crush Oreo** add-on is still current.
 - [ ] Confirm the **report priority order**.
 
 ## 4. Later — Implementation slices (Gate 5 plan approved 2026-12-24)
 
 - [x] Slice 1: authentication, roles, and staff accounts (implemented, verified on dev, committed/pushed 2026-12-26).
-- [ ] Slice 2: menu catalog and menu/prices management. **Next.**
-- [ ] Slice 3: order creation and pricing (including included/paid add-ons).
+- [ ] Slice 2: menu catalog and menu/prices management (implemented and verified on dev 2026-12-26; awaiting review/commit approval).
+- [ ] Slice 3: order creation and pricing (including included/paid add-ons). **Next.**
 - [ ] Slice 4: discount and manual payment recording (Senior/PWD, truncation).
 - [ ] Slice 5: barista queue and fulfillment statuses.
 - [ ] Slice 6: refund and remake handling.
@@ -47,6 +45,7 @@ Gate 6 in progress. **Slice 1 (auth, roles, staff accounts) is implemented, veri
 ## 6. Resolved (reference)
 
 - Development Supabase project created 2026-12-25; `.env.local` filled (gitignored; new key names `NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY` + `SUPABASE_SECRET_KEY`, pooler `DATABASE_URL` with `sslmode=require`); `.env.example` names only.
-- Tooling installed in Slice 1: Zod, `tsx`, Vitest, Playwright; dev DB migration applied; Data API locked down (RLS + revoked grants).
+- Tooling installed in Slice 1: Zod, `tsx`, Vitest, Playwright; dev DB migrations `0000` + `0001` applied; Data API locked down (RLS + revoked grants on all app tables); menu seeded via `npm run seed:menu`.
 - Accounts/security: password min 8 / no forced rotation; Owner temp password + forced first change; 8-hour idle timeout; no public signup; Owner MFA deferred.
 - Product rules confirmed 2026-12-24/25: prices baseline, optional Senior/PWD ID fields only on `discounts`, refund rounding/remake rules, stock rules, Net Sales/Top 5, retention, backup storage — see `docs/PROGRESS.md` §1.
+- Product rules confirmed 2026-12-26: "Red Velvet" spelling, Crush Oreo still current (₱15), Whipped Cream included-only for Praf (8 paid extras + Whipped Cream; ADR-008).

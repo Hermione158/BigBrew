@@ -1,11 +1,11 @@
 # Menu and Ordering Specification
 
-- **Status:** Draft — content owner-confirmed 2026-12-22; Gate 2 updates owner-confirmed 2026-12-23; Gate 4 decisions owner-approved 2026-12-24; price provenance and optional Senior/PWD ID capture confirmed 2026-12-25; document review pending
-- **Version:** 0.4
-- **Last updated:** 2026-12-25
+- **Status:** Draft — content owner-confirmed 2026-12-22; Gate 2 updates owner-confirmed 2026-12-23; Gate 4 decisions owner-approved 2026-12-24; price provenance and optional Senior/PWD ID capture confirmed 2026-12-25; Red Velvet spelling, Crush Oreo, and included-only Whipped Cream confirmed 2026-12-26; document review pending
+- **Version:** 0.5
+- **Last updated:** 2026-12-26
 - **Owner/reviewer:** Project owner
 - **Related requirements:** BB-FR-001, BB-FR-002, BB-FR-003, BB-FR-004, BB-FR-010, BB-FR-016, BB-FR-017
-- **Related ADRs:** ADR-001, ADR-004
+- **Related ADRs:** ADR-001, ADR-004, ADR-008
 
 ## 1. Purpose
 
@@ -86,7 +86,7 @@ Total: **5 categories, 46 flavors, 2 sizes**.
 
 ### 7.2 Flavors
 
-**Milk Tea (12):** Cookies & Cream, Choco Kisses, Chocolate, Caramel Macchiato, Rev Velvet, Okinawa, Winter Melon, Taro, Matcha, Salted Caramel, Dark Choco, Strawberry.
+**Milk Tea (12):** Cookies & Cream, Choco Kisses, Chocolate, Caramel Macchiato, Red Velvet, Okinawa, Winter Melon, Taro, Matcha, Salted Caramel, Dark Choco, Strawberry.
 
 **Praf — Coffee-Based (5):** Caramel Macchiato, Coffee Jelly, Mocha, Vanilla Coffee, Spanish Latte.
 
@@ -112,6 +112,8 @@ Total: **5 categories, 46 flavors, 2 sizes**.
 | Cream Puff | ₱12 |
 
 The included add-on for a category is free. Any additional add-on is charged at the price above.
+
+**Whipped Cream** is included-only for Praf and is never offered as a paid extra (`is_extra = false` in `add_ons`). The catalog therefore has **9 add-on rows: 8 paid extras + Whipped Cream** (ADR-008). Crush Oreo is confirmed still current (2026-12-26).
 
 **Naming note:** some flavors and add-ons share a name (for example, Cheesecake, Coffee Jelly, Cream Puff). They are different items. A product is identified by category + flavor, not by name alone.
 
@@ -200,8 +202,8 @@ The included add-on for a category is free. Any additional add-on is charged at 
 | First name required or optional | Question | Owner | Closed 2026-12-24 — required, asked once per order |
 | Who marks Claimed | Assumption | Owner | Closed 2026-12-24 — Owner/Manager/Cashier |
 | Manager can edit menu/prices | Question | Owner | Closed 2026-12-24 — Yes, Owner and Manager |
-| "Rev Velvet" spelling | Question | Owner | Confirm |
-| Crush Oreo add-on still current | Question | Owner | Confirm |
+| "Red Velvet" spelling | Question | Owner | Closed 2026-12-26 — "Red Velvet" is correct (not "Rev Velvet") |
+| Crush Oreo add-on still current | Question | Owner | Closed 2026-12-26 — Yes, still current at ₱15 |
 
 ## 16. Review and approval
 

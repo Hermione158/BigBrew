@@ -13,7 +13,8 @@
     "test:e2e": "playwright test",
     "db:generate": "drizzle-kit generate",
     "db:migrate": "tsx --env-file=.env.local scripts/migrate.ts",
-    "seed:owner": "tsx --env-file=.env.local scripts/seed-owner.ts"
+    "seed:owner": "tsx --env-file=.env.local scripts/seed-owner.ts",
+    "seed:menu": "tsx --env-file=.env.local scripts/seed-menu.ts"
   },
   "dependencies": {
     "@supabase/ssr": "^0.12.7",

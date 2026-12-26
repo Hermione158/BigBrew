@@ -1,69 +1,72 @@
 # BigBrew — Progress and Session Handoff
 
 - **Last updated:** 2026-12-26
-- **Overall status:** Gates 0–5 complete. Gate 6 in progress — **Slice 1 (authentication, roles, staff accounts)** implemented, verified on the dev Supabase project, and committed/pushed 2026-12-26 after owner approval. Slice 2 next.
+- **Overall status:** Gates 0–5 complete. Gate 6 in progress — **Slice 1 (authentication, roles, staff accounts)** committed and pushed 2026-12-26; **Slice 2 (menu catalog and menu/price management)** approved by owner, committed and pushed 2026-12-26; **Slice 3 (order creation and pricing)** in progress.
 - **Current SDLC phase:** Gate 6 — Implementation
-- **Current task:** Start Slice 2 (menu catalog and menu/price management)
+- **Current task:** Slice 3 — order creation and pricing (owner decisions recorded in §0 below)
 
 > This is a concise handoff, not a conversation transcript. Update it after every meaningful session. Never invent completed work or test results.
 
-## 0. Completed this session (2026-12-26) — Slice 1: authentication, roles, staff accounts
+## 0. Completed this session (2026-12-26) — Slice 2: menu catalog and menu/price management
+
+### Confirmed menu facts and decision
+
+- Owner confirmed **"Red Velvet"** is the correct spelling (not "Rev Velvet") and **Crush Oreo** is still current (₱15).
+- Owner confirmed **Whipped Cream is included-only for Praf**, not a paid extra. Recorded in **ADR-008** (`docs/decisions/008-included-only-add-ons.md`) and updated `menu-and-ordering.md`, `data-model.md`, `implementation-plan.md` (IP2-01), `requirements-register.md`, `ux-flows.md`, `PLAN.md`.
+- Design: `add_ons.is_extra boolean NOT NULL DEFAULT true`. Seed has **9 add-on rows = 8 paid extras + Whipped Cream** (`price_centavos = 0`, `is_extra = false`). Ordering read returns paid extras only where `is_active AND is_extra`; included add-on per category returned separately.
+- Prior session's staff-name validation fix (`src/lib/validation.ts`, `tests/unit/password.test.ts`) is still included and was committed with Slice 2.
 
 ### What exists now
 
-- **Scaffold and dependencies:** Next.js 16.5.3 (App Router, TypeScript, Tailwind CSS 4), Drizzle ORM 0.45 + drizzle-kit 0.31, `postgres` 4.3, `@supabase/ssr` 0.12 + `@supabase/supabase-js` 2.121, Zod 4, `tsx`. Dev tooling: Vitest 5, Playwright 1.66 (Chromium installed locally), ESLint 10. Scripts in `package.json`: `dev`, `build`, `start`, `lint`, `typecheck`, `test`, `test:watch`, `test:e2e`, `db:generate`, `db:migrate`, `seed:owner`.
-- **Schema and migration (`drizzle/0000_flimsy_union_jack.sql`, `src/db/schema.ts`):** `user_role` enum (`owner`, `manager`, `cashier`, `barista`); `users` (id uuid PK matching Supabase Auth user id, name, unique email, role, `is_active` default true, `must_change_password` default true, timestamps, index on role/is_active); `audit_logs` (id, actor_id FK → users.id `ON DELETE RESTRICT`, action, entity_type, entity_id, before_data/after_data jsonb, created_at, indexes). Migration SQL appends: RLS enabled on both tables (no permissive policies), `REVOKE ALL PRIVILEGES ... FROM anon, authenticated`. **Applied to dev Supabase project**; re-running `npm run db:migrate` is a no-op.
-- **Database client (`src/db/client.ts`):** Drizzle + postgres.js against the transaction pooler (`prepare: false`, `ssl: 'require'`, `max: 1`, `connect_timeout: 10`, `idle_timeout: 20`). **Important:** postgres.js 4.x pipelines queries by default and **hung** against the Supabase transaction pooler under concurrent queries; setting **`max_pipeline: 1`** fixed it (verified with concurrent queries + transaction mixes). Keep this option.
-- **Supabase clients:** `src/lib/supabase/server.ts` (SSR server client, `getUser()` verification), `browser.ts` (browser client for future use), `admin.ts` (secret-key Admin client, server-only). All three pass `cookieOptions: { secure: process.env.NODE_ENV === 'production' }`; `@supabase/ssr`'s auth cookie keeps its default `httpOnly: false` (needed by the browser client), so XSS prevention still matters.
-- **Idle timeout (`src/lib/auth/idle.ts`, `src/proxy.ts`):** HMAC-SHA256 signed `bb_idle` cookie holds last-activity time; cookie options `httpOnly`, `secure` in production, `sameSite: 'lax'`, `path: '/'`, 8-hour maxAge; secret = `SUPABASE_SECRET_KEY` (never exposed). `src/proxy.ts` refreshes Supabase Auth cookies with `getClaims()`, redirects unauthenticated users to `/sign-in`, and on missing/tampered/expired idle cookie calls `signOut()`, clears cookies, and redirects to `/sign-in?timeout=1`. The proxy is **not** the authorization guard.
-- **Server guard (`src/lib/auth/current-user.ts`):** `getActor()` calls `supabase.auth.getUser()`, then loads the active `users` row from PostgreSQL; missing/inactive row → no actor. `requireActor()` redirects `/sign-in` or `/set-password`; `requirePermission(permission)` redirects `/home?denied=1` unless `can(role, permission)` allows it. Role always comes from `users.role`, never client input or JWT metadata.
-- **Permission helper (`src/lib/permissions.ts`):** full deny-by-default role → permission matrix from `roles-permissions.md` §3 (13 permissions).
-- **Validation (`src/lib/validation.ts`):** Zod 4 schemas: password min 8 / max 72 chars; email trimmed + lowercased; confirm-password match; staff create/update/reset/active inputs.
-- **Screens and actions:**
-  - `/sign-in` (`src/app/sign-in/*`): generic "Incorrect email or password." for wrong credentials; inactive/missing profile is signed out with "This account is not active. Contact the Owner."; sets `bb_idle`; redirects to `/set-password` or `/home`. `/sign-in?timeout=1` shows the 8-hour timeout notice.
-  - `/set-password`: forced change form (min 8, confirm match), writes `users.must_change_password=false` + `audit_logs` (`user.password_changed`) in one transaction; `Sign out` button present here too.
-  - `(app)` shell (`src/app/(app)/layout.tsx`): header shows name + role and a `Sign out` button; bottom nav shows Home and, for Owner only, Users. `/home` has role-appropriate placeholder headings + denied message for `?denied=1`.
-  - `/users` (Owner only): list staff; create account (name, email, role, temporary password) via Admin API + `users` row + audit; edit name/role; reset temporary password (sets `must_change_password=true` + audit); deactivate/reactivate (sets `is_active` + Auth `ban_duration` + audit; Auth action compensated if DB guard refuses). No delete action exists. Last active Owner is protected (demote/deactivate refused) and active-Owner rows are locked `FOR UPDATE` in a stable order so concurrent changes cannot bypass the check.
-  - `src/app/actions/auth.ts`: `signOut()` clears Auth session + `bb_idle`, redirects `/sign-in`.
-- **Seed script (`scripts/seed-owner.ts`):** reads `OWNER_NAME`, `OWNER_EMAIL`, `OWNER_TEMP_PASSWORD` from shell/`.env.local`; refuses invalid input (<8 char password) or if any active Owner exists; creates Auth user (email confirmed) + `users` row (`owner`, `must_change_password=true`) + `user.created` audit row in one DB transaction; deletes the Auth user if the DB write fails; prints only id/email/role. Never prints the password.
-- **Config/docs:** `drizzle.config.ts`, `scripts/migrate.ts`, `vitest.config.ts` (loads `.env.local`), `playwright.config.ts`, `next.config.ts` (Cache Components off so authenticated pages are dynamic), `.gitignore` (env files ignored except `.env.example`; Playwright artifacts ignored), `.env.example` names only, rewritten `README.md` with setup/commands.
-- **Tests written:**
-  - Unit: `tests/unit/permissions.test.ts` (full matrix + deny-by-default), `password.test.ts` (8/72 bounds, confirm match, email normalization, role validation), `idle.test.ts` (signed cookie accept, 8h boundary, tampering, wrong secret, future timestamps).
-  - Integration (dev Supabase, unique run IDs, cleanup): `tests/integration/security.test.ts` (RLS enabled, `anon`/`authenticated` grants = 0, Data API blocked with publishable key, transaction + audit rollback, unique email, audit actor `RESTRICT`); `tests/integration/users.test.ts` (real server actions with mocked request session: create + audit + no secret in audit, duplicate rejection, non-Owner denied via redirect digest, `must_change_password` gate, role/name change audit diff, reset password + must-change, deactivate/reactivate + Auth ban + audits, inactive/missing-profile `getActor` denial, last-active-Owner demotion/deactivation refusal with Auth ban compensation).
-  - E2E (`tests/e2e/auth.spec.ts`, runs against dev app + dev DB with a freshly seeded test Owner; restores the Owner and removes the staff account after): unauthenticated redirect + generic error for unknown and existing email; Owner forced password change (mismatch error, `/home` blocked) → owner home → Users → create cashier → edit name/role → reset temp password → deactivate → reactivate → sign out; staff signs in with reset temp password → forced change → Barista home, no Users nav, `/users` shows Not allowed → sign out; staff signs in with new password → deletes `bb_idle` cookie → redirected `/sign-in?timeout=1` with notice → session actually signed out.
+- **Schema/migration (`src/db/schema.ts`, `drizzle/0001_menu_catalog.sql`):**
+  - Enums: `product_subgroup` (`coffee_based`, `cream_based`), `drink_size` (`medio`, `grande`).
+  - Tables: `categories` (name unique, display_order ≥ 0, is_active), `products` (category FK RESTRICT, name, nullable `sub_group`, is_active; unique `(category_id, name)`; index `(category_id, is_active)`), `price_rules` (category FK RESTRICT, size, price_centavos ≥ 0; unique `(category_id, size)`), `add_ons` (name unique, price_centavos ≥ 0, `is_extra`, is_active), `included_add_ons` (`category_id` PK = one per category, `addon_id` FK RESTRICT, index on `addon_id`).
+  - Migration SQL appends RLS enable + `REVOKE ALL ... FROM anon, authenticated` for all 5 new tables. **Applied to dev Supabase project** with `npm run db:migrate`; no production DB touched.
+- **Menu seed (`src/db/seed-menu.ts`, `scripts/seed-menu.ts`, `npm run seed:menu`):** inserts only missing baseline rows (existing rows never overwritten; verified second run inserts all zeros). Seeded on dev: **5 categories, 46 flavors, 10 price rules (5 categories × 2 sizes), 9 add-ons, 5 included add-ons**. `Red Velvet` present; `Rev Velvet` absent; Praf included add-on = Whipped Cream.
+- **Shared helpers/validation (`src/lib/menu/shared.ts`, `src/lib/validation.ts`):** labels/constants, integer peso↔centavos parsing/formatting without floats, max centavos check, Zod menu schemas (category update, price update, product create/update, add-on create/update, included add-on set); names require letters and allow basic punctuation. Owner confirmed 2026-12-26: **no free extras** — a paid extra add-on must have a price above 0 (`menuAddOnCreateSchema`/`menuAddOnUpdateSchema` reject `isExtra = true` with price 0; covered in `tests/unit/menu.test.ts`). The free included add-on per category is attached automatically at ordering (ADR-008).
+- **Order-creation decisions confirmed by owner 2026-12-26 (for Slice 3):** quantity per line on the server is `1..99` (UI caps at 99); per-drink note max 200 characters; order creation writes an `audit_logs` row (as well as cancellation); included add-on is attached automatically by the server, never chosen from the client; paid extras always have a price above 0.
+- **Read models (`src/lib/menu/catalog.ts`):**
+  - `getMenuCatalog()`: full management catalog (all categories/products/prices/add-ons/inclusions, sorted by display order/size/sub-group/name).
+  - `getOrderingMenu()`: active-only ordering read; active categories, active flavors filtered by active category, prices for active categories, included add-on when active, paid extras only (`is_active AND is_extra`). Inactive categories/flavors/add-ons hidden.
+- **Server actions (`src/app/(app)/menu/actions.ts`):** every mutation calls `requirePermission('manage_menu')` on the server; Cashier/Barista redirect `/home?denied=1`.
+  - `updateCategory` (display order/active), `updatePrice` (category+size price), `createProduct` / `updateProduct` (name, Praf-only sub-group required, active), `createAddOn` / `updateAddOn` (name, price, is_extra, active), `setIncludedAddOn` (one per category).
+  - All run in a DB transaction with `FOR UPDATE` locks, write before/after `audit_logs` rows (`menu.category_updated`, `menu.price_changed`, `menu.product_created`, `menu.product_updated`, `menu.addon_created`, `menu.addon_updated`, `menu.included_addon_changed`), handle unique violations (`23505`) with friendly errors, revalidate `/menu`. No delete action exists.
+- **UI/navigation:**
+  - `/menu` (`src/app/(app)/menu/page.tsx`, `category-manager.tsx`, `add-on-manager.tsx`, `feedback.tsx`): Owner/Manager menu overview by category; edits category order/active, Medio/Grande prices, free included add-on, flavors incl. Praf sub-group, add-ons (name, price, paid-extra flag, active), add flavor/add-on; 44px targets, labels, error/success/empty states via `useActionState`.
+  - Bottom nav shows **Menu** for Owner/Manager only; `/home` copy/links updated (`Manage menu`).
+- **Dependencies/config:** no new dependency. `package.json` adds `seed:menu`; README documents `npm run seed:menu`.
 
-### Verified this session (exact commands / results)
+### Verified this session — exact commands / results
 
+- `npm run db:generate -- --name menu_catalog` — generated `drizzle/0001_menu_catalog.sql`; RLS/revoke appended manually.
+- `npm run db:migrate` — migration applied to dev successfully (`Migrations applied.`); rerun after verification reported no pending migrations (idempotent).
+- `npm run seed:menu` — inserted: 5 categories, 46 flavors, 10 price rules, 9 add-ons, 5 included add-ons.
+- 2026-12-26 owner review: added the no-free-extras guard to the add-on schemas + unit test.
 - `npm run typecheck` — pass.
 - `npm run lint` — pass (0 errors, 0 warnings).
-- `npm run build` — pass; routes `/`, `/home`, `/set-password`, `/sign-in`, `/users` are dynamic (`ƒ`), proxy detected.
-- `npm test` — **5 files, 73 tests passed** (last-owner integration test needs the dev DB to have no other active Owner; verified green on the clean dev DB after E2E test owner cleanup).
-- `npm run test:e2e` (run as `PLAYWRIGHT_BASE_URL=http://localhost:3000 npx playwright test --reporter=line`, plus `OWNER_EMAIL`/`OWNER_TEMP_PASSWORD` set to a freshly seeded fake Owner, against `npm start` production build) — **3 passed**. No CI configured.
-- `npm run db:migrate` — initial migration applied to dev; second run "Migrations applied." (no pending).
-- `npm run seed:owner` — with fake Owner env vars, created exactly one Owner; second run refused ("An active Owner already exists. Seed refused.", exit 1). Test Owner's Auth user + row + audits were removed afterward.
-- Manual security checks: Supabase public signup probe returned `signup_disabled`; production-build cookie probe showed `bb_idle` `httpOnly=true secure=true sameSite=Lax path=/ maxAge=28800s` and Supabase auth cookie `secure=true sameSite=Lax path=/ httpOnly=false` (library default); secret scan of 104 source/doc/`.next/static` files with the secret key, DB URL and DB password found **0 hits**; `.env.local` confirmed gitignored; Data API/lockdown covered by integration test.
-- **Dev database clean-up:** after the tests, the fake test identities and their audit rows were removed. The owner then seeded the real dev Owner with `npm run seed:owner` (owner-reported; not re-verified here, and no real credentials are recorded in docs).
+- `npm run build` — pass; routes include dynamic `/menu` (`ƒ`).
+- `npm test` — **7 files, 91 passed, 1 skipped** (the skipped test is the last-active-Owner integration test because the real dev Owner row exists; expected on this dev DB).
+- Re-run after the no-free-extras guard: `npx vitest run tests/unit` — 4 files, 72 passed; `npx vitest run tests/integration/menu.test.ts tests/integration/security.test.ts` — 2 files, 13 passed; `npm run typecheck` and `npm run lint` — pass.
+- `npx vitest run tests/integration/menu.test.ts` — 9 passed.
+- `npx vitest run tests/integration/security.test.ts` — 4 passed (now covers RLS/revoke + Data API block for all 7 app tables including the 5 menu tables).
+- `npx vitest run tests/unit/menu.test.ts` — 7 passed.
+- E2E menu smoke (`tests/e2e/menu.spec.ts`) against production build on port 3100 — **1 passed**: creates a temporary Manager + disposable category/price, Manager signs in, edits price on `/menu`, UI shows "Price updated.", DB price is 3150 and `menu.price_changed` audit row records actor/before/after; cleanup removes temp rows/Auth user in `afterAll`.
+- **Not run this session:** `tests/e2e/auth.spec.ts` (requires freshly seeded Owner env and touches the owner account; the real dev Owner exists, so it was left untouched). No production DB, commit, or push.
+
+### Slice 2 acceptance evidence (IP2-01..05)
+
+- **IP2-01** confirmed catalog seeded: 5 categories, 46 flavors, 2 sizes, 8 paid extras + included-only Whipped Cream (9 add-on rows), 5 included mappings; second seed inserts zero — integration `menu.test.ts` IP2-01.
+- **IP2-02** Owner/Manager edits price/availability/add-on/name/included add-on, audited with actor + before/after, rollback if audit fails; Cashier/Barista denied on every direct server action — integration `menu.test.ts` IP2-02 + other edit tests; E2E menu price edit; unit permission matrix (from Slice 1).
+- **IP2-03** price per category+size; same-named flavors/add-ons distinct; unique constraints and included-add-on PK enforced — integration IP2-03 + flavor/add-on edit tests.
+- **IP2-04** inactive categories/flavors/add-ons hidden from `getOrderingMenu()`; no delete action exists — integration IP2-04 + update tests; code review of actions (no deletes).
+- **IP2-05** one included add-on per category (`included_add_ons` PK) and setting updates the single row with audit; inactive add-on rejected — integration IP2-03/05 and included-add-on test.
 
 ### Not done / deferred
 
-- **Committed and pushed** 2026-12-26 after owner approval. `AGENTS.md` includes the `next dev`-generated Next.js agent-rules block (kept in the commit to keep the tree clean).
-- No application code for Slice 2+ yet.
-- Supabase **production** project, manual backup/restore procedure + restore drill, Owner MFA, and CI are deferred as previously agreed (backup procedure + prod project before go-live; Slice 9 drill).
-- The real dev Owner seed was done by the owner (owner-reported, not re-checked here).
-- E2E requires `npx playwright install chromium` on a new machine; it needs a freshly seeded Owner whose `must_change_password=true` (i.e., seed the fake test Owner right before running; suite restores that state afterward).
-
-### Slice 1 acceptance evidence (IP1-01..10)
-
-- **IP1-01** valid staff sign-in, role home, generic wrong-credential error — E2E tests 1–3; sign-in action code.
-- **IP1-02** forced password change (min 8) blocks app screens/actions until done — E2E (owner + staff, mismatch error, `/home` redirect back); integration `must_change_password` redirect.
-- **IP1-03** Owner-only user management; non-owners denied on the server — unit permission matrix; integration direct action calls redirect (`/set-password` first, then `/home?denied=1`); E2E `/users` Not allowed for Barista.
-- **IP1-04** create/role change/reset/deactivate/reactivate audit rows in same transaction, no passwords in audit — integration `users.test.ts` asserts each action + audit payloads; `security.test.ts` proves rollback.
-- **IP1-05** last active Owner cannot be deactivated/demoted/removed — integration `users.test.ts` (and `FOR UPDATE` owner locking in `users/actions.ts`); no delete action exists.
-- **IP1-06** inactive/missing profile denied even with valid Auth session; deactivation bans Auth — integration `getActor` + sign-in refusal while deactivated; E2E deactivate/reactivate UI flow.
-- **IP1-07** 8-hour idle timeout requires sign-in again; sign-out on every screen — unit idle boundary tests; proxy + cookie probe; E2E cookie-removal timeout redirect/notice + sign-out from app shell and set-password.
-- **IP1-08** Data API locked down for publishable key — integration `security.test.ts` (RLS, grants, REST request).
-- **IP1-09** one-time Owner seed creates Owner with temp password/flag, refuses second active Owner, no secrets printed — manual seed run + refusal; code.
-- **IP1-10** secret key/DB URL never in browser bundle or `NEXT_PUBLIC_*` — server-only modules + static secret scan 0 hits + build.
+- Slice 2 approved by owner 2026-12-26 and committed/pushed.
+- Owner manual phone check of `/menu` is optional/recommended.
+- Supabase production project, manual backup/restore procedure + drill, Owner MFA, CI remain deferred as previously agreed.
+- Report priority order remains open.
 
 ## 1. Confirmed facts and rules (reference only)
 
@@ -71,7 +74,7 @@
 |---|---|
 | Business | BigBrew milk tea shop; **one branch**; **staff-only** system; Owner (off-site), Manager, Cashier, Barista each use their own phone |
 | Devices/connectivity | Phones; WiFi at the counter; no offline mode; WiFi-down fallback = manual paper (entered when connected) |
-| Menu | 5 categories, 46 flavors, 2 sizes, 8 paid add-ons; one included add-on per category. Prices (confirmed baseline 2026-12-25): Milk Tea / Fruit Tea / Ice Coffee / HotBrew ₱29 Medio / ₱39 Grande; Praf ₱49 / ₱59; Owner/Manager can edit in-app |
+| Menu | 5 categories, 46 flavors, 2 sizes, 8 paid add-ons + included-only Whipped Cream (9 add-on rows; ADR-008), one included add-on per category; "Red Velvet" spelling and Crush Oreo confirmed 2026-12-26. Prices baseline 2026-12-25: Milk Tea / Fruit Tea / Ice Coffee / HotBrew ₱29 Medio / ₱39 Grande; Praf ₱49 / ₱59; Owner/Manager can edit in-app |
 | Order options | Sugar 25/50/75/100%; Fruit Tea Tea-Based/Water-Based; per-drink note; first name required and asked once per order |
 | Payment | Cash + GCash static QR; cashier visually checks the screenshot; **manual** ("manually marked as paid"); no server payment verification |
 | Discount | Senior/PWD 20% on whole order incl. add-ons; Cashier/Manager/Owner applies; optional `discounts.id_type`/`id_number` stored only on `discounts`; never in audit logs/reports/CSV/logs; no ID image |
@@ -87,35 +90,36 @@
 
 ## 2. Repository and implementation state
 
-- **Git:** repository `C:\Users\micha\Downloads\BigBrew_Project` (own repo, `main`), remote `origin https://github.com/Hermione158/BigBrew.git`. Earlier commits (`c2a732f`, `7a05a17`, `6140cb5`) pushed docs/tooling prerequisites; Slice 1 committed and pushed 2026-12-26 (`README.md`, `drizzle*`, `scripts/`, `src/`, `tests/`, configs, `package*.json`, `.gitignore`, `AGENTS.md` generated block, docs). `.env.local` is ignored and never staged.
+- **Git:** repository `C:\Users\micha\Downloads\BigBrew_Project` (own repo, `main`), HEAD `29d56ff` (Slice 1 committed/pushed; earlier docs/tooling commits `c2a732f`, `7a05a17`, `6140cb5`). Slice 2 changes are in the working tree (modified: `README.md`, `docs/*`, `drizzle/meta/_journal.json`, `package.json`, `src/db/schema.ts`, `src/lib/validation.ts`, `src/app/(app)/layout.tsx`, `src/app/(app)/home/page.tsx`, `tests/unit/password.test.ts`, `tests/integration/security.test.ts`; new: `drizzle/0001_menu_catalog.sql`, `drizzle/meta/0001_snapshot.json`, `scripts/seed-menu.ts`, `src/db/seed-menu.ts`, `src/lib/menu/*`, `src/app/(app)/menu/*`, `tests/unit/menu.test.ts`, `tests/integration/menu.test.ts`, `tests/e2e/menu.spec.ts`, `docs/decisions/008-included-only-add-ons.md`). `.env.local` is ignored and never staged.
 - **Local env names:** `NEXT_PUBLIC_SUPABASE_URL`, `NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY`, `SUPABASE_SECRET_KEY`, `DATABASE_URL` (transaction pooler 6543 + `?sslmode=require`). No secrets are recorded in docs.
-- **Development Supabase project:** created 2026-12-25 (`bigbrew-dev`), public signup disabled (verified `signup_disabled`), automatic RLS/table grants off, Data API on but blocked for app tables via grants + RLS.
+- **Development Supabase project:** created 2026-12-25 (`bigbrew-dev`), public signup disabled, automatic RLS/table grants off, Data API on but blocked for app tables via grants + RLS. Migrations `0000` + `0001` applied; menu seeded; real dev Owner seeded by owner (owner-reported, not re-checked here).
 - **Production Supabase project:** not created (deferred).
 - **Hosting/deployment/backups:** not set up (deferred).
 - **Test tooling:** installed; browser binaries on this machine only. No CI.
 
 ## 3. Documentation changed this session (2026-12-26)
 
-- `docs/PROGRESS.md` — rewritten as this handoff.
-- `docs/TODO.md` — Slice 1 checked off; next Slice 2; prerequisites statuses.
-- `docs/PLAN.md` — Gate 6 status updated (Slice 1 complete, Slice 2 next) and stale "do not scaffold" approval line updated.
-- `docs/implementation-plan.md` — §4 prerequisite checkboxes updated for completed dev setup; production project and backup procedure remain open.
-- `README.md` — replaced scaffold boilerplate with BigBrew setup/commands (no secrets).
-
-No spec, ADR, or scope decision changed this session.
+- `docs/specifications/menu-and-ordering.md` — Red Velvet spelling; Crush Oreo confirmed current; Whipped Cream included-only note; open items closed; related ADR-008.
+- `docs/specifications/data-model.md` — `add_ons.is_extra` flag and included-only behavior.
+- `docs/decisions/008-included-only-add-ons.md` — new ADR for `add_ons.is_extra`.
+- `docs/implementation-plan.md` — IP2-01 wording (8 paid extras + included-only Whipped Cream, 9 add-on rows); 2026-12-26 confirmed facts.
+- `docs/specifications/requirements-register.md`, `docs/specifications/ux-flows.md` — spelling/confirmation updated, ADR-008 referenced.
+- `docs/PLAN.md` — menu baseline and open items updated (2026-12-26 confirmations/ADR-008); Gate 6 status updated.
+- `README.md` — added `npm run seed:menu` setup step and command row.
+- `docs/TODO.md`, `docs/PROGRESS.md` — updated for Slice 2 state/handoff.
 
 ## 4. Tests and verification status (cumulative)
 
-- Application tests/lint/typecheck/build: pass (see §0 for counts and commands).
-- Security controls implemented and tested on dev: RLS/revoke/Data API lockdown, active-profile gating, idle signed cookie, generic sign-in errors, server-side permission checks, audit rows without secrets, last-Owner guard, Auth bans on deactivate, secure production cookies, secret scan clean.
-- Not verified: real-device shop workflow; production Supabase/Vercel deployment; backup/restore drill; Supabase project-level session settings beyond public signup + cookie flags; Owner MFA (deferred).
+- Typecheck, lint, build, unit + integration tests pass on dev (see §0 counts). E2E menu smoke passes against production build; Slice 1 E2E auth suite passed previously and was not rerun this session.
+- Security controls implemented/tested on dev: RLS + revoked grants + Data API block on all 7 app tables, active-profile gating, idle signed cookie, generic sign-in errors, server-side permission checks on all menu mutations, audit rows for menu changes (actor + before/after) without secrets, audit-failure rollback, last-Owner guard, Auth bans on deactivate, secure production cookies, secret scan clean (Slice 1).
+- Not verified: real-device shop workflow; production Supabase/Vercel deployment; backup/restore drill; Owner MFA; report priority order; auth E2E rerun after staff-name fix/menu nav changes.
 
 ## 5. Open questions and blockers
 
-Owner/business (soft, not blocking Slice 2 planning):
+Owner/business:
 
-- "Rev Velvet" spelling; whether the Crush Oreo add-on is still current.
-- Report priority order.
+- Report priority order (not blocking Slice 3).
+- Approve Slice 2 review/commit/push when ready.
 
 Before go-live (Gate 8):
 
@@ -125,34 +129,37 @@ Before go-live (Gate 8):
 
 Immediate:
 
-- [x] Owner approval to **commit and push Slice 1** (done 2026-12-26).
-- [x] Seed the real dev Owner (`OWNER_NAME`, `OWNER_EMAIL`, `OWNER_TEMP_PASSWORD` env → `npm run seed:owner`); owner reported done 2026-12-26. First sign-in check is optional for the owner to confirm.
+- [x] Slice 2 approved by owner 2026-12-26 and committed/pushed (optional phone check on `/menu` still welcome).
+- [x] Slice 1 committed and pushed 2026-12-26.
+- [x] Real dev Owner seeded (owner-reported 2026-12-26).
 
 ## 6. Recommended next task
 
-1. Start **Slice 2 — Menu catalog and menu/price management** (`docs/implementation-plan.md` §5 Slice 2): migration for `categories`, `products`, `price_rules`, `add_ons`, `included_add_ons` (plus enum/indexes/RLS lockdown), owner-confirmed menu seed, Owner/Manager menu screens + audit, server permission checks, tests. Read only the Slice 2 plan and `menu-and-ordering.md`/relevant specs next session.
+1. Implement **Slice 3 — Order creation and pricing** (`docs/implementation-plan.md` §5 Slice 3): read §5 Slice 3, `menu-and-ordering.md`, `data-model.md` §6.3, `roles-permissions.md` §3, `test-strategy.md`. Reuse `getOrderingMenu()` active-only read and `included-only/paid extras` rule (`is_extra`); integer-centavo pricing; snapshot prices on order items; idempotency key; cancel-before-payment.
 
 ## 7. Session handoff
 
 ### Start here next session
 
-Read `AGENTS.md`, `docs/PLAN.md`, this file, and `docs/TODO.md`. Then open `docs/implementation-plan.md` §5 Slice 2 and the relevant specs (`menu-and-ordering.md`, `data-model.md` §6.2, `roles-permissions.md` §3, `test-strategy.md`). Verify the actual working tree/commit state first.
+Read `AGENTS.md`, `docs/PLAN.md`, this file, and `docs/TODO.md`. Then open `docs/implementation-plan.md` §5 Slice 3 and the relevant specs. Verify the actual working tree/commit state first — Slice 2 is committed/pushed; Slice 3 work is in progress.
 
 ### Important context to preserve
 
 - One branch; staff-only; no customer ordering, delivery, rider, courier, or live tracking in scope.
 - Payment is manual; label "manually marked as paid"; never claim server payment verification.
 - Money in integer centavos; discount first then truncate final total; Net Sales formula above.
+- Whipped Cream is included-only for Praf (`is_extra = false`); paid extras require `is_extra = true`; included add-on per category returned separately (ADR-008).
 - Fulfillment state and money/refund state are separate; refunds never overwrite fulfillment history.
-- Permissions (full matrix in `src/lib/permissions.ts`): Preparing/Ready + remake Done = Barista/Owner; Claimed = Owner/Manager/Cashier; menu/prices = Owner/Manager; users = Owner only; on the server always.
+- Permissions (full matrix in `src/lib/permissions.ts`): Preparing/Ready + remake Done = Barista/Owner; Claimed = Owner/Manager/Cashier; menu/prices = Owner/Manager (`manage_menu` on every menu action); users = Owner only; on the server always.
 - Accounts: password min 8, no forced rotation, temp password + forced first change, 8-hour idle timeout, no public signup, Owner MFA deferred.
 - Data API lockdown pattern for every new table migration: enable RLS with no permissive policies + revoke all from `anon`, `authenticated`; app DB access is server-only via Drizzle using `DATABASE_URL`.
 - Keep `max_pipeline: 1` on the postgres.js client; without it, concurrent queries hang through the Supabase transaction pooler.
-- Integration tests use the dev Supabase project only, unique run IDs, and cleanup; E2E uses a freshly seeded Owner and restores/cleans up test data. Use fake data only; never real staff/customer data.
+- Integration tests use the dev Supabase project only, unique run IDs, and cleanup. The menu E2E creates/removes its own temporary Manager + category; auth E2E needs a freshly seeded Owner env and restores state. Use fake data only; never real staff/customer data.
+- Menu edits audit before/after and are deactivate-only (no delete path); ordering read hides inactive categories/flavors/add-ons.
 - Senior/PWD optional `id_type`/`id_number` only on `discounts`; never in audit logs, reports, CSV, or logs.
 - Secrets (`SUPABASE_SECRET_KEY`, `DATABASE_URL`, temporary passwords) never go in code, docs, audit data, logs, or commits.
 - Do not commit, push, deploy, or run production migrations without explicit approval. Never commit `.env.local`.
 
 ### Current verification status
 
-Slice 1 verified per §0 (typecheck, lint, build, 73 Vitest tests, 3 Playwright E2E tests against production build, migration applied/idempotent, seed refusal checked, signup disabled, cookie flags, secret scan 0 hits). Fake test identities were removed after testing; the owner then reported seeding the real dev Owner (not re-verified here). Slice 1 is committed and pushed. All other slices and production setup remain unverified/not started.
+Slice 1 is committed and pushed and was verified previously. Slice 2 is implemented and verified on dev per §0 (typecheck, lint, build, 7 Vitest files = 91 passed + 1 expected skip, 1 Playwright menu smoke passed against production build, migration applied, menu seed applied/idempotent). Slice 2 is **not committed/pushed**. All later slices and production setup remain unverified/not started.
