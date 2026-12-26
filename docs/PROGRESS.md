@@ -1,9 +1,9 @@
 # BigBrew — Progress and Session Handoff
 
 - **Last updated:** 2026-12-26
-- **Overall status:** Gates 0–5 complete. Gate 6 in progress — **Slice 1 (authentication, roles, staff accounts)** committed/pushed 2026-12-26; **Slice 2 (menu catalog and menu/price management)** approved, committed/pushed 2026-12-26; **Slice 3 (order creation and pricing)** implemented and verified on the dev Supabase project 2026-12-26, **uncommitted/unpushed pending owner review and commit approval**.
+- **Overall status:** Gates 0–5 complete. Gate 6 in progress — **Slice 1 (authentication, roles, staff accounts)** committed/pushed 2026-12-26; **Slice 2 (menu catalog and menu/price management)** approved, committed/pushed 2026-12-26; **Slice 3 (order creation and pricing)** approved by owner, implemented and verified on the dev Supabase project 2026-12-26, committed/pushed 2026-12-26 as **`b02707e`**.
 - **Current SDLC phase:** Gate 6 — Implementation
-- **Current task:** Owner review of Slice 3, then Section 4 next task
+- **Current task:** Slice 4 — Senior/PWD discount and manual payment recording
 
 > This is a concise handoff, not a conversation transcript. Update it after every meaningful session. Never invent completed work or test results.
 
@@ -57,7 +57,7 @@
 - `npx vitest run tests/integration/orders.test.ts tests/integration/security.test.ts` — 2 files, 13 passed.
 - Targeted rerun after Praf grouping: `npm run typecheck` pass; `npm run lint` pass; `npx vitest run tests/unit/ordering.test.ts tests/integration/orders.test.ts tests/integration/security.test.ts` — 3 files, 22 passed; `npm run build` pass; `npm test` — 9 files, 109 passed, 1 skipped.
 - E2E orders (`tests/e2e/orders.spec.ts`) against production build on port 3100 — **2 passed** (re-run after Praf grouping): Cashier sees Praf flavor groups `Cream-Based` then `Coffee-Based` (Cheesecake/Cookies & Cream under Cream-Based, Mocha/Vanilla Coffee under Coffee-Based, each absent from the other group), creates an order (Grande ₱40 + paid extra ₱5 ×2 = ₱90; included free add-on row price 0; extra row 500; note; `order.created` audit), detail shows Placed · Unpaid and totals, cancels it, DB status `cancelled` + `order.cancelled` audit; Barista sees no New order link and is redirected to `/home?denied=1` on `/orders/new` and `/orders/[id]`. Cleanup removes temp users/menu/orders/audits in `afterAll`.
-- **Not run this session:** `tests/e2e/menu.spec.ts` and `tests/e2e/auth.spec.ts` (auth requires freshly seeded Owner env and touches the owner account; real dev Owner exists). No production DB, commit, or push for Slice 3.
+- **Not run this session:** `tests/e2e/menu.spec.ts` and `tests/e2e/auth.spec.ts` (auth requires freshly seeded Owner env and touches the owner account; real dev Owner exists). No production DB was touched. After owner approval, Slice 3 was committed and pushed 2026-12-26 as **`b02707e feat: add order creation, pricing, and Praf flavor groups (Slice 3)`** (`main -> main`); `.env.local` was never staged.
 
 ### Slice 3 acceptance evidence (IP3-01..06)
 
@@ -70,8 +70,9 @@
 
 ### Not done / deferred
 
-- Slice 3 is **uncommitted and unpushed**; owner approval needed before commit/push.
-- Owner manual phone check of `/orders/new`, `/orders/[id]` (`/menu` too) is optional/recommended before commit.
+- Slice 3 was approved, committed, and pushed 2026-12-26 (`b02707e`).
+- Owner manual phone check of `/orders/new`, `/orders/[id]` (`/menu` too) is optional/recommended.
+- Slice 4+ (discount/manual payment, barista queue, refunds/remakes, inventory, reports, hardening) remain not started.
 - Supabase production project, manual backup/restore procedure + drill, Owner MFA, CI remain deferred as previously agreed.
 - Report priority order remains open.
 
@@ -97,7 +98,8 @@
 
 ## 2. Repository and implementation state
 
-- **Git:** repository `C:\Users\micha\Downloads\BigBrew_Project` (own repo, `main`), HEAD **`30928e0`** (Slice 2 committed/pushed; Slice 1 `29d56ff`; earlier docs/tooling commits `c2a732f`, `7a05a17`, `6140cb5`). Slice 3 changes are in the working tree (modified: `docs/PLAN.md`, `docs/PROGRESS.md`, `docs/TODO.md`, `docs/decisions/008-included-only-add-ons.md`, `docs/specifications/menu-and-ordering.md`, `docs/specifications/ux-flows.md`, `drizzle/meta/_journal.json`, `src/app/(app)/home/page.tsx`, `src/app/(app)/layout.tsx`, `src/app/(app)/menu/actions.ts`, `src/db/schema.ts`, `src/lib/validation.ts`, `tests/integration/security.test.ts`; new: `drizzle/0002_orders.sql`, `drizzle/meta/0002_snapshot.json`, `src/db/errors.ts`, `src/lib/ordering/shared.ts`, `src/lib/ordering/pricing.ts`, `src/lib/ordering/orders.ts`, `src/app/(app)/orders/actions.ts`, `src/app/(app)/orders/new/page.tsx`, `src/app/(app)/orders/new/order-builder.tsx`, `src/app/(app)/orders/[id]/page.tsx`, `src/app/(app)/orders/[id]/cancel-order-button.tsx`, `tests/unit/ordering.test.ts`, `tests/integration/orders.test.ts`, `tests/e2e/orders.spec.ts`). `.env.local` is ignored and never staged.
+- **Git:** repository `C:\Users\micha\Downloads\BigBrew_Project` (own repo, `main`), Slice 3 commit **`b02707e feat: add order creation, pricing, and Praf flavor groups (Slice 3)`** pushed to `origin/main` 2026-12-26 (Slice 2 `30928e0`; Slice 1 `29d56ff`; earlier docs/tooling commits `c2a732f`, `7a05a17`, `6140cb5`). Slice 3 files are committed in `b02707e`: schema/migration `0002_orders` + snapshot/journal, `src/db/errors.ts`, `src/lib/ordering/*`, `src/lib/validation.ts`, `src/app/(app)/orders/*`, `src/app/(app)/menu/actions.ts`, `src/app/(app)/layout.tsx`, `src/app/(app)/home/page.tsx`, tests (`ordering.test.ts`, `orders.test.ts`, `security.test.ts`, `orders.spec.ts`), and docs. `.env.local` is ignored and was never staged.
+- **Docs status update:** `docs/PLAN.md`, `docs/PROGRESS.md`, and `docs/TODO.md` were updated after the Slice 3 push to mark it approved/committed/pushed (`b02707e`) and set Slice 4 as next; committed and pushed as a follow-up docs commit.
 - **Local env names:** `NEXT_PUBLIC_SUPABASE_URL`, `NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY`, `SUPABASE_SECRET_KEY`, `DATABASE_URL` (transaction pooler 6543 + `?sslmode=require`). No secrets are recorded in docs.
 - **Development Supabase project:** created 2026-12-25 (`bigbrew-dev`), public signup disabled, automatic RLS/table grants off, Data API on but blocked for app tables via grants + RLS. Migrations `0000` + `0001` + `0002` applied; menu seeded; real dev Owner seeded by owner (owner-reported, not re-checked here).
 - **Production Supabase project:** not created (deferred).
@@ -107,7 +109,7 @@
 ## 3. Documentation changed this session (2026-12-26)
 
 - Slice 2 session: `menu-and-ordering.md`, `data-model.md`, ADR-008, `implementation-plan.md`, `requirements-register.md`, `ux-flows.md`, `README.md`, `PLAN.md`, `TODO.md`, `PROGRESS.md`.
-- Slice 3 session: `menu-and-ordering.md` §7.3 (paid extras price > 0; no free extras), ADR-008 note, `PLAN.md` (Gate 6 status + decision row), `TODO.md` (Slice 3 state), `PROGRESS.md`.
+- Slice 3 session: `menu-and-ordering.md` §5 Praf grouping and §7.3 (paid extras price > 0; no free extras), `ux-flows.md` Flow B Praf grouping, ADR-008 note, `PLAN.md` (Gate 6 status + decision row), `TODO.md` (Slice 3 state), `PROGRESS.md`; after the Slice 3 push, `PLAN.md`, `TODO.md`, and `PROGRESS.md` were updated again to record Slice 3 as committed/pushed (`b02707e`) and Slice 4 as next.
 
 ## 4. Tests and verification status (cumulative)
 
@@ -120,7 +122,6 @@
 Owner/business:
 
 - Report priority order (not blocking Slice 4).
-- Approve Slice 3 review/commit/push when ready.
 
 Before go-live (Gate 8):
 
@@ -130,21 +131,20 @@ Before go-live (Gate 8):
 
 Immediate:
 
-- [ ] Owner review of Slice 3 (optional phone check on `/orders/new`, `/orders/[id]`), then approval to **commit and push Slice 3**.
+- [x] Slice 3 approved, committed and pushed 2026-12-26 (`b02707e`).
 - [x] Slice 2 approved and committed/pushed 2026-12-26 (`30928e0`).
 - [x] Slice 1 committed and pushed 2026-12-26 (`29d56ff`).
 - [x] Real dev Owner seeded (owner-reported 2026-12-26).
 
 ## 6. Recommended next task
 
-1. After owner review/approval: commit and push Slice 3 (never stage `.env.local`).
-2. Start **Slice 4 — Senior/PWD discount and manual payment recording** (`docs/implementation-plan.md` §5 Slice 4): read §5 Slice 4, `payments-discounts-refunds.md`, `data-model.md` §6.4, `roles-permissions.md` §3. Reuse `calculateOrderTotals(lines, discountCentavos)` for the 20% discount + truncation. Add `payments`/`discounts` migration with RLS lockdown, atomic discount (recalculate order totals) and manual payment (`status = manual_paid`, amount = payable, `placed → paid`, audit, "manually marked as paid" wording — never "verified"), optional `id_type`/`id_number` only on `discounts` and never in audit/reports/CSV/logs. **Also:** derive the money state in `/orders/[id]` from `payments`/`discounts` (Slice 3 shows `Unpaid` as a marked `shortcut:`), and make `cancelOrder` require no payment row in addition to `placed`.
+1. Start **Slice 4 — Senior/PWD discount and manual payment recording** (`docs/implementation-plan.md` §5 Slice 4): read §5 Slice 4, `payments-discounts-refunds.md`, `data-model.md` §6.4, `roles-permissions.md` §3. Reuse `calculateOrderTotals(lines, discountCentavos)` for the 20% discount + truncation. Add `payments`/`discounts` migration with RLS lockdown, atomic discount (recalculate order totals) and manual payment (`status = manual_paid`, amount = payable, `placed → paid`, audit, "manually marked as paid" wording — never "verified"), optional `id_type`/`id_number` only on `discounts` and never in audit/reports/CSV/logs. **Also:** derive the money state in `/orders/[id]` from `payments`/`discounts` (Slice 3 shows `Unpaid` as a marked `shortcut:`), and make `cancelOrder` require no payment row in addition to `placed`.
 
 ## 7. Session handoff
 
 ### Start here next session
 
-Read `AGENTS.md`, `docs/PLAN.md`, this file, and `docs/TODO.md`. Then open `docs/implementation-plan.md` §5 Slice 4 and the relevant specs. Verify the actual working tree/commit state first — Slice 3 is currently uncommitted.
+Read `AGENTS.md`, `docs/PLAN.md`, this file, and `docs/TODO.md`. Then open `docs/implementation-plan.md` §5 Slice 4 and the relevant specs. Verify the actual working tree/commit state first — Slice 3 is already committed/pushed (`b02707e`).
 
 ### Important context to preserve
 
@@ -152,7 +152,8 @@ Read `AGENTS.md`, `docs/PLAN.md`, this file, and `docs/TODO.md`. Then open `docs
 - Payment is manual; label "manually marked as paid"; never claim server payment verification.
 - Money in integer centavos; discount first then truncate final total; Net Sales formula above.
 - Whipped Cream is included-only for Praf (`is_extra = false`); paid extras require `is_extra = true` AND price > 0 (no free extras); the included add-on per category is attached automatically by the server at order time (ADR-008).
-- Orders snapshot category/product/size/base/unit/line prices and add-on prices; later menu edits never change old orders; `getOrderDetail` reads snapshots.
+- Orders snapshot category/product/size/base/unit/line prices and add-on prices; later menu edits never change old orders; `getOrderDetail` reads snapshots and shows the current product sub-group label (e.g., Praf · Cream-Based) without snapshotting sub-group.
+- Praf flavors stay one category (₱49/₱59, included Whipped Cream) but the order builder shows Flavor separated into two groups — Cream-Based first, then Coffee-Based (owner-confirmed 2026-12-26).
 - Order creation and cancellation both write audit rows (`order.created`, `order.cancelled`); Slice 4 must make `cancelOrder` require no payment row.
 - Fulfillment state and money/refund state are separate; refunds never overwrite fulfillment history.
 - Permissions (full matrix in `src/lib/permissions.ts`): take/cancel order = Owner/Manager/Cashier (`take_order`); Preparing/Ready + remake Done = Barista/Owner; Claimed = Owner/Manager/Cashier; menu/prices = Owner/Manager (`manage_menu` on every menu action); users = Owner only; on the server always.
@@ -167,4 +168,4 @@ Read `AGENTS.md`, `docs/PLAN.md`, this file, and `docs/TODO.md`. Then open `docs
 
 ### Current verification status
 
-Slice 1 and Slice 2 are committed/pushed and were verified previously. Slice 3 is implemented and verified on dev per §0 (typecheck, lint, build, 9 Vitest files = 109 passed + 1 expected skip, 2 Playwright order E2E tests passed against production build on port 3100, migration `0002_orders` applied to dev). Slice 3 is **not committed/pushed**. All later slices and production setup remain unverified/not started.
+Slice 1, Slice 2, and Slice 3 are committed/pushed (`29d56ff`, `30928e0`, `b02707e`). Slice 3 is implemented and verified on dev per §0 (typecheck, lint, build, 9 Vitest files = 109 passed + 1 expected skip, 2 Playwright order E2E tests passed against production build on port 3100, migration `0002_orders` applied to dev). All later slices and production setup remain unverified/not started.
