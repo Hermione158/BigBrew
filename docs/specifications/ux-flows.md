@@ -78,7 +78,7 @@ Resolved (see `security.md`): minimum 8-character password (no forced rotation);
 
 1. **Customer first name** (required): asked **once** for the order at the start of the order (or at the top of the order review); never repeated per drink.
 2. **Category grid** (5 large buttons) → pick category (inactive hidden).
-3. **Flavor list** for that category (search optional later); unavailable/inactive flavor disabled and not selectable.
+3. **Flavor list** for that category (search optional later); unavailable/inactive flavor disabled and not selectable. For Praf, flavors are separated into two labeled groups — **Cream-Based first, then Coffee-Based** (owner-confirmed 2026-12-26).
 4. **Drink options** screen:
    - Size: Medio / Grande (required; shows price from server).
    - Sugar: 25% / 50% / 75% / 100% (required, large segmented buttons).

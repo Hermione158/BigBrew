@@ -1,70 +1,77 @@
 # BigBrew — Progress and Session Handoff
 
 - **Last updated:** 2026-12-26
-- **Overall status:** Gates 0–5 complete. Gate 6 in progress — **Slice 1 (authentication, roles, staff accounts)** committed and pushed 2026-12-26; **Slice 2 (menu catalog and menu/price management)** approved by owner, committed and pushed 2026-12-26; **Slice 3 (order creation and pricing)** in progress.
+- **Overall status:** Gates 0–5 complete. Gate 6 in progress — **Slice 1 (authentication, roles, staff accounts)** committed/pushed 2026-12-26; **Slice 2 (menu catalog and menu/price management)** approved, committed/pushed 2026-12-26; **Slice 3 (order creation and pricing)** implemented and verified on the dev Supabase project 2026-12-26, **uncommitted/unpushed pending owner review and commit approval**.
 - **Current SDLC phase:** Gate 6 — Implementation
-- **Current task:** Slice 3 — order creation and pricing (owner decisions recorded in §0 below)
+- **Current task:** Owner review of Slice 3, then Section 4 next task
 
 > This is a concise handoff, not a conversation transcript. Update it after every meaningful session. Never invent completed work or test results.
 
-## 0. Completed this session (2026-12-26) — Slice 2: menu catalog and menu/price management
+## 0. Completed this session (2026-12-26) — Slice 3: order creation and pricing
 
-### Confirmed menu facts and decision
+### Slice 2 wrap-up (same day)
 
-- Owner confirmed **"Red Velvet"** is the correct spelling (not "Rev Velvet") and **Crush Oreo** is still current (₱15).
-- Owner confirmed **Whipped Cream is included-only for Praf**, not a paid extra. Recorded in **ADR-008** (`docs/decisions/008-included-only-add-ons.md`) and updated `menu-and-ordering.md`, `data-model.md`, `implementation-plan.md` (IP2-01), `requirements-register.md`, `ux-flows.md`, `PLAN.md`.
-- Design: `add_ons.is_extra boolean NOT NULL DEFAULT true`. Seed has **9 add-on rows = 8 paid extras + Whipped Cream** (`price_centavos = 0`, `is_extra = false`). Ordering read returns paid extras only where `is_active AND is_extra`; included add-on per category returned separately.
-- Prior session's staff-name validation fix (`src/lib/validation.ts`, `tests/unit/password.test.ts`) is still included and was committed with Slice 2.
+- Owner approved Slice 2 after review and confirmed the rule **"no free extras"**: any add-on a customer adds beyond the category's automatic included add-on is paid. Added a small guard before committing: `menuAddOnCreateSchema`/`menuAddOnUpdateSchema` reject `isExtra = true` with price 0; included-only add-ons (Whipped Cream) stay `isExtra = false`, price 0. Covered in `tests/unit/menu.test.ts`.
+- Slice 2 committed and pushed: **`30928e0 feat: add menu catalog and menu/price management (Slice 2)`** (`main -> main`). `.env.local` never staged.
+
+### Owner decisions confirmed for Slice 3
+
+- Quantity per line: **`1..99`** on the server (Zod) and capped at 99 in the UI; DB check stays `quantity >= 1`.
+- Per-drink note: max **200 characters** (trimmed; blank becomes `null`).
+- **Audit order creation** as well as cancellation: `order.created` (actor, totals, line snapshots) and `order.cancelled` in the same transaction as the write.
+- **No free extras**: paid extras must be active, `is_extra = true`, priced above 0; prices come from the DB. The category's active included add-on is attached **automatically by the server** (free, `is_included = true`, price 0) and is never chosen by the client; the same add-on can still be added again as a paid extra (e.g., included Pearl + extra Pearl ₱10).
 
 ### What exists now
 
-- **Schema/migration (`src/db/schema.ts`, `drizzle/0001_menu_catalog.sql`):**
-  - Enums: `product_subgroup` (`coffee_based`, `cream_based`), `drink_size` (`medio`, `grande`).
-  - Tables: `categories` (name unique, display_order ≥ 0, is_active), `products` (category FK RESTRICT, name, nullable `sub_group`, is_active; unique `(category_id, name)`; index `(category_id, is_active)`), `price_rules` (category FK RESTRICT, size, price_centavos ≥ 0; unique `(category_id, size)`), `add_ons` (name unique, price_centavos ≥ 0, `is_extra`, is_active), `included_add_ons` (`category_id` PK = one per category, `addon_id` FK RESTRICT, index on `addon_id`).
-  - Migration SQL appends RLS enable + `REVOKE ALL ... FROM anon, authenticated` for all 5 new tables. **Applied to dev Supabase project** with `npm run db:migrate`; no production DB touched.
-- **Menu seed (`src/db/seed-menu.ts`, `scripts/seed-menu.ts`, `npm run seed:menu`):** inserts only missing baseline rows (existing rows never overwritten; verified second run inserts all zeros). Seeded on dev: **5 categories, 46 flavors, 10 price rules (5 categories × 2 sizes), 9 add-ons, 5 included add-ons**. `Red Velvet` present; `Rev Velvet` absent; Praf included add-on = Whipped Cream.
-- **Shared helpers/validation (`src/lib/menu/shared.ts`, `src/lib/validation.ts`):** labels/constants, integer peso↔centavos parsing/formatting without floats, max centavos check, Zod menu schemas (category update, price update, product create/update, add-on create/update, included add-on set); names require letters and allow basic punctuation. Owner confirmed 2026-12-26: **no free extras** — a paid extra add-on must have a price above 0 (`menuAddOnCreateSchema`/`menuAddOnUpdateSchema` reject `isExtra = true` with price 0; covered in `tests/unit/menu.test.ts`). The free included add-on per category is attached automatically at ordering (ADR-008).
-- **Order-creation decisions confirmed by owner 2026-12-26 (for Slice 3):** quantity per line on the server is `1..99` (UI caps at 99); per-drink note max 200 characters; order creation writes an `audit_logs` row (as well as cancellation); included add-on is attached automatically by the server, never chosen from the client; paid extras always have a price above 0.
-- **Read models (`src/lib/menu/catalog.ts`):**
-  - `getMenuCatalog()`: full management catalog (all categories/products/prices/add-ons/inclusions, sorted by display order/size/sub-group/name).
-  - `getOrderingMenu()`: active-only ordering read; active categories, active flavors filtered by active category, prices for active categories, included add-on when active, paid extras only (`is_active AND is_extra`). Inactive categories/flavors/add-ons hidden.
-- **Server actions (`src/app/(app)/menu/actions.ts`):** every mutation calls `requirePermission('manage_menu')` on the server; Cashier/Barista redirect `/home?denied=1`.
-  - `updateCategory` (display order/active), `updatePrice` (category+size price), `createProduct` / `updateProduct` (name, Praf-only sub-group required, active), `createAddOn` / `updateAddOn` (name, price, is_extra, active), `setIncludedAddOn` (one per category).
-  - All run in a DB transaction with `FOR UPDATE` locks, write before/after `audit_logs` rows (`menu.category_updated`, `menu.price_changed`, `menu.product_created`, `menu.product_updated`, `menu.addon_created`, `menu.addon_updated`, `menu.included_addon_changed`), handle unique violations (`23505`) with friendly errors, revalidate `/menu`. No delete action exists.
+- **Schema/migration (`src/db/schema.ts`, `drizzle/0002_orders.sql`):**
+  - Enums: `order_status` (`placed`, `paid`, `preparing`, `ready`, `claimed`, `cancelled`), `fruit_tea_base` (`tea_based`, `water_based`).
+  - `orders`: unique `idempotency_key`; `customer_first_name` non-empty check; `fulfillment_status` default `placed`; `created_by` FK users RESTRICT; `subtotal_centavos`, `discount_centavos` default 0, `exact_total_centavos`, `payable_centavos` (`>= 0`, multiple of 100), `rounding_adjustment_centavos`; matching checks per `data-model.md` §6.3; indexes `(created_at)`, `(fulfillment_status, created_at)`, `(created_by)`. No money/refund state stored.
+  - `order_items`: FKs order/product/category RESTRICT; `size`, `sugar_percent` in (25,50,75,100), nullable `fruit_tea_base`, nullable `note`, `quantity >= 1`, snapshot `base_price_centavos`, `unit_price_centavos >= base`, `line_total_centavos = unit × quantity`; indexes.
+  - `item_add_ons`: FKs order_item/addon RESTRICT; `is_included`, `price_centavos >= 0`, check `NOT is_included OR price = 0`, unique `(order_item_id, addon_id, is_included)`; indexes.
+  - Migration SQL appended RLS enable + `REVOKE ALL ... FROM anon, authenticated` for all 3 new tables. **Applied to dev Supabase project** with `npm run db:migrate`; no production DB touched.
+- **Shared helpers/validation (`src/db/errors.ts`, `src/lib/ordering/shared.ts`, `src/lib/ordering/pricing.ts`, `src/lib/validation.ts`):**
+  - `isUniqueViolation` moved to `src/db/errors.ts` and reused by menu + order actions.
+  - `calculateOrderTotals(lines, discountCentavos = 0)`: integer centavos only; `unit = base + paid extras`, `line = unit × quantity`, `subtotal = sum(lines)`, `exact = subtotal − discount`, `payable = floor(exact / 100) * 100`, `rounding = exact − payable`; throws on invalid inputs; generic for Slice 4 discount reuse.
+  - Zod: `orderItemInputSchema`, `createOrderSchema`, `cancelOrderSchema`; constants `MAX_LINE_QUANTITY = 99`, `MAX_NOTE_LENGTH = 200`, `MAX_LINE_ITEMS = 50`, `MAX_CENTAVOS`.
+- **Server actions (`src/app/(app)/orders/actions.ts`):**
+  - `createOrder` requires `take_order` on the server; validates input; inside one DB transaction checks the idempotency key first (same actor returns the existing order; another actor's key is a conflict and never returns that order), loads active menu data, rejects unavailable/inactive category/flavor, missing size price, invalid Fruit Tea base, inactive/included-only/free-extra add-ons, and totals that exceed the integer column limit; snapshots prices; inserts order + items + item add-ons; writes `order.created` audit with customer first name, totals, and line snapshots; returns `orderId`. Unique conflict on `idempotency_key` race falls back to returning the same actor's existing order. Missing first name/size/sugar/quantity/over-99/note > 200 are rejected cleanly.
+  - `cancelOrder` requires `take_order`; locks the order with `FOR UPDATE`; cancels only `placed` orders (conditional state check); writes `order.cancelled` audit before/after in the same transaction; audit failure rolls back. **Slice 4 reminder:** when `payments` exists, cancel must also require no payment row (current `placed`-only guard; comment marked `shortcut:` in the action).
+  - Ownership/scope rules keyed on seeded category name: `Fruit Tea` requires Tea-Based/Water-Based and other categories reject a base (same pattern as Praf sub-group; marked in `ordering/shared.ts`).
+- **Read model (`src/lib/ordering/orders.ts`):** `getOrderDetail(orderId)` returns order, items (with current product/category names and product `subGroup` for Praf labeling), snapshot prices, and add-ons; callers must hold `take_order`.
 - **UI/navigation:**
-  - `/menu` (`src/app/(app)/menu/page.tsx`, `category-manager.tsx`, `add-on-manager.tsx`, `feedback.tsx`): Owner/Manager menu overview by category; edits category order/active, Medio/Grande prices, free included add-on, flavors incl. Praf sub-group, add-ons (name, price, paid-extra flag, active), add flavor/add-on; 44px targets, labels, error/success/empty states via `useActionState`.
-  - Bottom nav shows **Menu** for Owner/Manager only; `/home` copy/links updated (`Manage menu`).
-- **Dependencies/config:** no new dependency. `package.json` adds `seed:menu`; README documents `npm run seed:menu`.
+  - `/orders/new` (`src/app/(app)/orders/new/page.tsx`, `order-builder.tsx`): mobile-first builder — customer first name once at top, category grid → flavor list → size, sugar, Fruit Tea base (only for Fruit Tea), included add-on shown as **Included free**, paid extras with prices, per-drink note (200 max), quantity (1–99), live per-drink/line preview, Add drink, cart review with Edit/Remove, Subtotal only, Confirm order. **Praf separation (owner-confirmed 2026-12-26):** when Praf is selected, the Flavor step shows two labeled groups — **Cream-Based first (7), then Coffee-Based (5)**; no DB migration needed because `getOrderingMenu()` already returns `subGroup`. Cart lines show the sub-group (for example `Praf · Cream-Based`). Buttons disabled while pending; idempotency key generated per confirmation and reused on retry/connection loss ("No connection. Not saved yet. Check your connection and try again."); cart kept in memory; editing/removing/adding a drink after a failure clears the key.
+  - `/orders/[id]` (`page.tsx`, `cancel-order-button.tsx`): shows first name, `Placed · Unpaid` (cancelled shows `Cancelled · Unpaid`), line details with category + Praf sub-group (e.g., `Praf · Cream-Based`) + included/extra add-ons + notes, Subtotal/Discount/Truncation adjustment/Payable, and Cancel order only while `placed`. Non-UUID or missing id → 404.
+  - Bottom nav adds **New order** for Owner/Manager/Cashier; `/home` copy and buttons updated (`New order` primary).
+- **Security test (`tests/integration/security.test.ts`):** now covers RLS/revoke + Data API block for all **10** app tables (adds `orders`, `order_items`, `item_add_ons`).
+- **Tests added:** `tests/unit/ordering.test.ts` (9 tests: pricing math/truncation/discount reuse/invalid inputs + order input validation); `tests/integration/orders.test.ts` (9 tests: IP3-01..06, audit, snapshot immutability, unavailable rejection, idempotency + forced rollback, permissions; IP3-01 asserts Praf `Cheesecake` reads `subGroup = 'cream_based'` and Milk Tea reads `null`); `tests/e2e/orders.spec.ts` (2 tests: Cashier phone order — asserts Praf groups in order `Cream-Based` then `Coffee-Based` with correct flavors in each group — → detail Placed · Unpaid → cancel + DB/audit verification; Barista denied on `/orders/new` and `/orders/[id]`).
+- **Docs:** `docs/specifications/menu-and-ordering.md` §5 Praf grouping and §7.3 clarification (paid extras need a price above 0; no free extras); `docs/specifications/ux-flows.md` Flow B Praf grouping; `docs/decisions/008-included-only-add-ons.md` clarification; `docs/PLAN.md`, `docs/TODO.md`, `docs/PROGRESS.md` updated.
 
 ### Verified this session — exact commands / results
 
-- `npm run db:generate -- --name menu_catalog` — generated `drizzle/0001_menu_catalog.sql`; RLS/revoke appended manually.
-- `npm run db:migrate` — migration applied to dev successfully (`Migrations applied.`); rerun after verification reported no pending migrations (idempotent).
-- `npm run seed:menu` — inserted: 5 categories, 46 flavors, 10 price rules, 9 add-ons, 5 included add-ons.
-- 2026-12-26 owner review: added the no-free-extras guard to the add-on schemas + unit test.
+- Slice 2 before commit: `npm run typecheck` pass; `npm run lint` pass; `npx vitest run tests/unit` 4 files, 72 passed; `npx vitest run tests/integration/menu.test.ts tests/integration/security.test.ts` 2 files, 13 passed; `npm run build` pass.
+- Slice 3 migration: `npm run db:generate -- --name orders` created `drizzle/0002_orders.sql`; RLS/revoke appended; `npm run db:migrate` applied to dev (`Migrations applied.`, rerun showed no pending migrations).
 - `npm run typecheck` — pass.
 - `npm run lint` — pass (0 errors, 0 warnings).
-- `npm run build` — pass; routes include dynamic `/menu` (`ƒ`).
-- `npm test` — **7 files, 91 passed, 1 skipped** (the skipped test is the last-active-Owner integration test because the real dev Owner row exists; expected on this dev DB).
-- Re-run after the no-free-extras guard: `npx vitest run tests/unit` — 4 files, 72 passed; `npx vitest run tests/integration/menu.test.ts tests/integration/security.test.ts` — 2 files, 13 passed; `npm run typecheck` and `npm run lint` — pass.
-- `npx vitest run tests/integration/menu.test.ts` — 9 passed.
-- `npx vitest run tests/integration/security.test.ts` — 4 passed (now covers RLS/revoke + Data API block for all 7 app tables including the 5 menu tables).
-- `npx vitest run tests/unit/menu.test.ts` — 7 passed.
-- E2E menu smoke (`tests/e2e/menu.spec.ts`) against production build on port 3100 — **1 passed**: creates a temporary Manager + disposable category/price, Manager signs in, edits price on `/menu`, UI shows "Price updated.", DB price is 3150 and `menu.price_changed` audit row records actor/before/after; cleanup removes temp rows/Auth user in `afterAll`.
-- **Not run this session:** `tests/e2e/auth.spec.ts` (requires freshly seeded Owner env and touches the owner account; the real dev Owner exists, so it was left untouched). No production DB, commit, or push.
+- `npm run build` — pass; routes include `/orders/new` and `/orders/[id]` (both dynamic `ƒ`).
+- `npm test` — **9 files, 109 passed, 1 skipped** after the Praf grouping change (the skipped test is the last-active-Owner integration test because the real dev Owner row exists; expected on this dev DB).
+- `npx vitest run tests/integration/orders.test.ts tests/integration/security.test.ts` — 2 files, 13 passed.
+- Targeted rerun after Praf grouping: `npm run typecheck` pass; `npm run lint` pass; `npx vitest run tests/unit/ordering.test.ts tests/integration/orders.test.ts tests/integration/security.test.ts` — 3 files, 22 passed; `npm run build` pass; `npm test` — 9 files, 109 passed, 1 skipped.
+- E2E orders (`tests/e2e/orders.spec.ts`) against production build on port 3100 — **2 passed** (re-run after Praf grouping): Cashier sees Praf flavor groups `Cream-Based` then `Coffee-Based` (Cheesecake/Cookies & Cream under Cream-Based, Mocha/Vanilla Coffee under Coffee-Based, each absent from the other group), creates an order (Grande ₱40 + paid extra ₱5 ×2 = ₱90; included free add-on row price 0; extra row 500; note; `order.created` audit), detail shows Placed · Unpaid and totals, cancels it, DB status `cancelled` + `order.cancelled` audit; Barista sees no New order link and is redirected to `/home?denied=1` on `/orders/new` and `/orders/[id]`. Cleanup removes temp users/menu/orders/audits in `afterAll`.
+- **Not run this session:** `tests/e2e/menu.spec.ts` and `tests/e2e/auth.spec.ts` (auth requires freshly seeded Owner env and touches the owner account; real dev Owner exists). No production DB, commit, or push for Slice 3.
 
-### Slice 2 acceptance evidence (IP2-01..05)
+### Slice 3 acceptance evidence (IP3-01..06)
 
-- **IP2-01** confirmed catalog seeded: 5 categories, 46 flavors, 2 sizes, 8 paid extras + included-only Whipped Cream (9 add-on rows), 5 included mappings; second seed inserts zero — integration `menu.test.ts` IP2-01.
-- **IP2-02** Owner/Manager edits price/availability/add-on/name/included add-on, audited with actor + before/after, rollback if audit fails; Cashier/Barista denied on every direct server action — integration `menu.test.ts` IP2-02 + other edit tests; E2E menu price edit; unit permission matrix (from Slice 1).
-- **IP2-03** price per category+size; same-named flavors/add-ons distinct; unique constraints and included-add-on PK enforced — integration IP2-03 + flavor/add-on edit tests.
-- **IP2-04** inactive categories/flavors/add-ons hidden from `getOrderingMenu()`; no delete action exists — integration IP2-04 + update tests; code review of actions (no deletes).
-- **IP2-05** one included add-on per category (`included_add_ons` PK) and setting updates the single row with audit; inactive add-on rejected — integration IP2-03/05 and included-add-on test.
+- **IP3-01** Milk Tea Grande ₱39 + included Pearl free + extra Pearl ₱10 → unit ₱49; Praf includes Whipped Cream free; mixed order subtotal = sum of lines — integration `orders.test.ts` IP3-01 (and E2E DB check).
+- **IP3-02** Fruit Tea without base rejected; non-Fruit-Tea base rejected; missing first name, invalid sugar/size/quantity (`1..99`), note > 200, empty items rejected on the server; Fruit Tea with `water_based` snapshotted — integration IP3-02 + unit validation tests.
+- **IP3-03** order + items + add-ons written in one transaction with snapshots; later menu price edit leaves old order at ₱30 → new order uses ₱35; inactive flavor, inactive extra, included-only Whipped Cream as extra, free extra rejected — integration IP3-03 tests; force audit failure rolls back all rows.
+- **IP3-04** same idempotency key retry returns same order with one order/item/audit row; other actor reusing key gets conflict without seeing the order; forced audit failure rolls back and same key succeeds after — integration IP3-04.
+- **IP3-05** Barista denied create/cancel on direct server action calls (redirect `/home?denied=1`); Manager creates; unauthenticated redirects to `/sign-in`; E2E confirms Barista cannot open `/orders/new` or `/orders/[id]` — integration + E2E.
+- **IP3-06** cancel only from `placed`; paid/preparing/ready/claimed and already-cancelled rejected without state change or audit; cancel audits actor/before/after; audit failure rolls back; missing/invalid id clean error — integration IP3-06.
 
 ### Not done / deferred
 
-- Slice 2 approved by owner 2026-12-26 and committed/pushed.
-- Owner manual phone check of `/menu` is optional/recommended.
+- Slice 3 is **uncommitted and unpushed**; owner approval needed before commit/push.
+- Owner manual phone check of `/orders/new`, `/orders/[id]` (`/menu` too) is optional/recommended before commit.
 - Supabase production project, manual backup/restore procedure + drill, Owner MFA, CI remain deferred as previously agreed.
 - Report priority order remains open.
 
@@ -74,8 +81,8 @@
 |---|---|
 | Business | BigBrew milk tea shop; **one branch**; **staff-only** system; Owner (off-site), Manager, Cashier, Barista each use their own phone |
 | Devices/connectivity | Phones; WiFi at the counter; no offline mode; WiFi-down fallback = manual paper (entered when connected) |
-| Menu | 5 categories, 46 flavors, 2 sizes, 8 paid add-ons + included-only Whipped Cream (9 add-on rows; ADR-008), one included add-on per category; "Red Velvet" spelling and Crush Oreo confirmed 2026-12-26. Prices baseline 2026-12-25: Milk Tea / Fruit Tea / Ice Coffee / HotBrew ₱29 Medio / ₱39 Grande; Praf ₱49 / ₱59; Owner/Manager can edit in-app |
-| Order options | Sugar 25/50/75/100%; Fruit Tea Tea-Based/Water-Based; per-drink note; first name required and asked once per order |
+| Menu | 5 categories, 46 flavors, 2 sizes, 8 paid add-ons + included-only Whipped Cream (9 add-on rows; ADR-008), one included add-on per category; "Red Velvet" spelling and Crush Oreo confirmed 2026-12-26; no free extras (paid extras price > 0). Prices baseline 2026-12-25: Milk Tea / Fruit Tea / Ice Coffee / HotBrew ₱29 Medio / ₱39 Grande; Praf ₱49 / ₱59; Owner/Manager can edit in-app |
+| Order options | Sugar 25/50/75/100%; Fruit Tea Tea-Based/Water-Based; per-drink note (max 200 chars); quantity 1–99; first name required and asked once per order; Praf flavors shown in the Flavor step as separated groups — **Cream-Based first, then Coffee-Based** (owner-confirmed 2026-12-26; still one Praf category/price/included Whipped Cream) |
 | Payment | Cash + GCash static QR; cashier visually checks the screenshot; **manual** ("manually marked as paid"); no server payment verification |
 | Discount | Senior/PWD 20% on whole order incl. add-ons; Cashier/Manager/Owner applies; optional `discounts.id_type`/`id_number` stored only on `discounts`; never in audit logs/reports/CSV/logs; no ID image |
 | Money | Integer centavos; discount first, then truncate final total; store exact_total, payable, rounding_adjustment |
@@ -90,36 +97,30 @@
 
 ## 2. Repository and implementation state
 
-- **Git:** repository `C:\Users\micha\Downloads\BigBrew_Project` (own repo, `main`), HEAD `29d56ff` (Slice 1 committed/pushed; earlier docs/tooling commits `c2a732f`, `7a05a17`, `6140cb5`). Slice 2 changes are in the working tree (modified: `README.md`, `docs/*`, `drizzle/meta/_journal.json`, `package.json`, `src/db/schema.ts`, `src/lib/validation.ts`, `src/app/(app)/layout.tsx`, `src/app/(app)/home/page.tsx`, `tests/unit/password.test.ts`, `tests/integration/security.test.ts`; new: `drizzle/0001_menu_catalog.sql`, `drizzle/meta/0001_snapshot.json`, `scripts/seed-menu.ts`, `src/db/seed-menu.ts`, `src/lib/menu/*`, `src/app/(app)/menu/*`, `tests/unit/menu.test.ts`, `tests/integration/menu.test.ts`, `tests/e2e/menu.spec.ts`, `docs/decisions/008-included-only-add-ons.md`). `.env.local` is ignored and never staged.
+- **Git:** repository `C:\Users\micha\Downloads\BigBrew_Project` (own repo, `main`), HEAD **`30928e0`** (Slice 2 committed/pushed; Slice 1 `29d56ff`; earlier docs/tooling commits `c2a732f`, `7a05a17`, `6140cb5`). Slice 3 changes are in the working tree (modified: `docs/PLAN.md`, `docs/PROGRESS.md`, `docs/TODO.md`, `docs/decisions/008-included-only-add-ons.md`, `docs/specifications/menu-and-ordering.md`, `docs/specifications/ux-flows.md`, `drizzle/meta/_journal.json`, `src/app/(app)/home/page.tsx`, `src/app/(app)/layout.tsx`, `src/app/(app)/menu/actions.ts`, `src/db/schema.ts`, `src/lib/validation.ts`, `tests/integration/security.test.ts`; new: `drizzle/0002_orders.sql`, `drizzle/meta/0002_snapshot.json`, `src/db/errors.ts`, `src/lib/ordering/shared.ts`, `src/lib/ordering/pricing.ts`, `src/lib/ordering/orders.ts`, `src/app/(app)/orders/actions.ts`, `src/app/(app)/orders/new/page.tsx`, `src/app/(app)/orders/new/order-builder.tsx`, `src/app/(app)/orders/[id]/page.tsx`, `src/app/(app)/orders/[id]/cancel-order-button.tsx`, `tests/unit/ordering.test.ts`, `tests/integration/orders.test.ts`, `tests/e2e/orders.spec.ts`). `.env.local` is ignored and never staged.
 - **Local env names:** `NEXT_PUBLIC_SUPABASE_URL`, `NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY`, `SUPABASE_SECRET_KEY`, `DATABASE_URL` (transaction pooler 6543 + `?sslmode=require`). No secrets are recorded in docs.
-- **Development Supabase project:** created 2026-12-25 (`bigbrew-dev`), public signup disabled, automatic RLS/table grants off, Data API on but blocked for app tables via grants + RLS. Migrations `0000` + `0001` applied; menu seeded; real dev Owner seeded by owner (owner-reported, not re-checked here).
+- **Development Supabase project:** created 2026-12-25 (`bigbrew-dev`), public signup disabled, automatic RLS/table grants off, Data API on but blocked for app tables via grants + RLS. Migrations `0000` + `0001` + `0002` applied; menu seeded; real dev Owner seeded by owner (owner-reported, not re-checked here).
 - **Production Supabase project:** not created (deferred).
 - **Hosting/deployment/backups:** not set up (deferred).
 - **Test tooling:** installed; browser binaries on this machine only. No CI.
 
 ## 3. Documentation changed this session (2026-12-26)
 
-- `docs/specifications/menu-and-ordering.md` — Red Velvet spelling; Crush Oreo confirmed current; Whipped Cream included-only note; open items closed; related ADR-008.
-- `docs/specifications/data-model.md` — `add_ons.is_extra` flag and included-only behavior.
-- `docs/decisions/008-included-only-add-ons.md` — new ADR for `add_ons.is_extra`.
-- `docs/implementation-plan.md` — IP2-01 wording (8 paid extras + included-only Whipped Cream, 9 add-on rows); 2026-12-26 confirmed facts.
-- `docs/specifications/requirements-register.md`, `docs/specifications/ux-flows.md` — spelling/confirmation updated, ADR-008 referenced.
-- `docs/PLAN.md` — menu baseline and open items updated (2026-12-26 confirmations/ADR-008); Gate 6 status updated.
-- `README.md` — added `npm run seed:menu` setup step and command row.
-- `docs/TODO.md`, `docs/PROGRESS.md` — updated for Slice 2 state/handoff.
+- Slice 2 session: `menu-and-ordering.md`, `data-model.md`, ADR-008, `implementation-plan.md`, `requirements-register.md`, `ux-flows.md`, `README.md`, `PLAN.md`, `TODO.md`, `PROGRESS.md`.
+- Slice 3 session: `menu-and-ordering.md` §7.3 (paid extras price > 0; no free extras), ADR-008 note, `PLAN.md` (Gate 6 status + decision row), `TODO.md` (Slice 3 state), `PROGRESS.md`.
 
 ## 4. Tests and verification status (cumulative)
 
-- Typecheck, lint, build, unit + integration tests pass on dev (see §0 counts). E2E menu smoke passes against production build; Slice 1 E2E auth suite passed previously and was not rerun this session.
-- Security controls implemented/tested on dev: RLS + revoked grants + Data API block on all 7 app tables, active-profile gating, idle signed cookie, generic sign-in errors, server-side permission checks on all menu mutations, audit rows for menu changes (actor + before/after) without secrets, audit-failure rollback, last-Owner guard, Auth bans on deactivate, secure production cookies, secret scan clean (Slice 1).
-- Not verified: real-device shop workflow; production Supabase/Vercel deployment; backup/restore drill; Owner MFA; report priority order; auth E2E rerun after staff-name fix/menu nav changes.
+- Typecheck, lint, build, unit + integration tests pass on dev (see §0 counts: 9 files, 109 passed, 1 expected skip). E2E menu smoke passed previously; E2E orders (2 tests) passed this session against production build. Slice 1 E2E auth suite passed previously and was not rerun this session.
+- Security controls implemented/tested on dev: RLS + revoked grants + Data API block on all 10 app tables, active-profile gating, idle signed cookie, generic sign-in errors, server-side permission checks on all menu and order actions, audit rows for menu changes, order creation, and cancellation without secrets, audit-failure rollback, last-Owner guard, Auth bans on deactivate, secure production cookies, secret scan clean (Slice 1).
+- Not verified: real-device shop workflow; production Supabase/Vercel deployment; backup/restore drill; Owner MFA; report priority order; auth E2E rerun after staff-name fix/menu nav changes; menu E2E rerun after Slice 3 nav changes.
 
 ## 5. Open questions and blockers
 
 Owner/business:
 
-- Report priority order (not blocking Slice 3).
-- Approve Slice 2 review/commit/push when ready.
+- Report priority order (not blocking Slice 4).
+- Approve Slice 3 review/commit/push when ready.
 
 Before go-live (Gate 8):
 
@@ -129,32 +130,36 @@ Before go-live (Gate 8):
 
 Immediate:
 
-- [x] Slice 2 approved by owner 2026-12-26 and committed/pushed (optional phone check on `/menu` still welcome).
-- [x] Slice 1 committed and pushed 2026-12-26.
+- [ ] Owner review of Slice 3 (optional phone check on `/orders/new`, `/orders/[id]`), then approval to **commit and push Slice 3**.
+- [x] Slice 2 approved and committed/pushed 2026-12-26 (`30928e0`).
+- [x] Slice 1 committed and pushed 2026-12-26 (`29d56ff`).
 - [x] Real dev Owner seeded (owner-reported 2026-12-26).
 
 ## 6. Recommended next task
 
-1. Implement **Slice 3 — Order creation and pricing** (`docs/implementation-plan.md` §5 Slice 3): read §5 Slice 3, `menu-and-ordering.md`, `data-model.md` §6.3, `roles-permissions.md` §3, `test-strategy.md`. Reuse `getOrderingMenu()` active-only read and `included-only/paid extras` rule (`is_extra`); integer-centavo pricing; snapshot prices on order items; idempotency key; cancel-before-payment.
+1. After owner review/approval: commit and push Slice 3 (never stage `.env.local`).
+2. Start **Slice 4 — Senior/PWD discount and manual payment recording** (`docs/implementation-plan.md` §5 Slice 4): read §5 Slice 4, `payments-discounts-refunds.md`, `data-model.md` §6.4, `roles-permissions.md` §3. Reuse `calculateOrderTotals(lines, discountCentavos)` for the 20% discount + truncation. Add `payments`/`discounts` migration with RLS lockdown, atomic discount (recalculate order totals) and manual payment (`status = manual_paid`, amount = payable, `placed → paid`, audit, "manually marked as paid" wording — never "verified"), optional `id_type`/`id_number` only on `discounts` and never in audit/reports/CSV/logs. **Also:** derive the money state in `/orders/[id]` from `payments`/`discounts` (Slice 3 shows `Unpaid` as a marked `shortcut:`), and make `cancelOrder` require no payment row in addition to `placed`.
 
 ## 7. Session handoff
 
 ### Start here next session
 
-Read `AGENTS.md`, `docs/PLAN.md`, this file, and `docs/TODO.md`. Then open `docs/implementation-plan.md` §5 Slice 3 and the relevant specs. Verify the actual working tree/commit state first — Slice 2 is committed/pushed; Slice 3 work is in progress.
+Read `AGENTS.md`, `docs/PLAN.md`, this file, and `docs/TODO.md`. Then open `docs/implementation-plan.md` §5 Slice 4 and the relevant specs. Verify the actual working tree/commit state first — Slice 3 is currently uncommitted.
 
 ### Important context to preserve
 
 - One branch; staff-only; no customer ordering, delivery, rider, courier, or live tracking in scope.
 - Payment is manual; label "manually marked as paid"; never claim server payment verification.
 - Money in integer centavos; discount first then truncate final total; Net Sales formula above.
-- Whipped Cream is included-only for Praf (`is_extra = false`); paid extras require `is_extra = true`; included add-on per category returned separately (ADR-008).
+- Whipped Cream is included-only for Praf (`is_extra = false`); paid extras require `is_extra = true` AND price > 0 (no free extras); the included add-on per category is attached automatically by the server at order time (ADR-008).
+- Orders snapshot category/product/size/base/unit/line prices and add-on prices; later menu edits never change old orders; `getOrderDetail` reads snapshots.
+- Order creation and cancellation both write audit rows (`order.created`, `order.cancelled`); Slice 4 must make `cancelOrder` require no payment row.
 - Fulfillment state and money/refund state are separate; refunds never overwrite fulfillment history.
-- Permissions (full matrix in `src/lib/permissions.ts`): Preparing/Ready + remake Done = Barista/Owner; Claimed = Owner/Manager/Cashier; menu/prices = Owner/Manager (`manage_menu` on every menu action); users = Owner only; on the server always.
+- Permissions (full matrix in `src/lib/permissions.ts`): take/cancel order = Owner/Manager/Cashier (`take_order`); Preparing/Ready + remake Done = Barista/Owner; Claimed = Owner/Manager/Cashier; menu/prices = Owner/Manager (`manage_menu` on every menu action); users = Owner only; on the server always.
 - Accounts: password min 8, no forced rotation, temp password + forced first change, 8-hour idle timeout, no public signup, Owner MFA deferred.
 - Data API lockdown pattern for every new table migration: enable RLS with no permissive policies + revoke all from `anon`, `authenticated`; app DB access is server-only via Drizzle using `DATABASE_URL`.
 - Keep `max_pipeline: 1` on the postgres.js client; without it, concurrent queries hang through the Supabase transaction pooler.
-- Integration tests use the dev Supabase project only, unique run IDs, and cleanup. The menu E2E creates/removes its own temporary Manager + category; auth E2E needs a freshly seeded Owner env and restores state. Use fake data only; never real staff/customer data.
+- Integration tests use the dev Supabase project only, unique run IDs, and cleanup. Menu/order E2E create/remove their own temporary auth users + menu rows; auth E2E needs a freshly seeded Owner env and restores state. Use fake data only; never real staff/customer data.
 - Menu edits audit before/after and are deactivate-only (no delete path); ordering read hides inactive categories/flavors/add-ons.
 - Senior/PWD optional `id_type`/`id_number` only on `discounts`; never in audit logs, reports, CSV, or logs.
 - Secrets (`SUPABASE_SECRET_KEY`, `DATABASE_URL`, temporary passwords) never go in code, docs, audit data, logs, or commits.
@@ -162,4 +167,4 @@ Read `AGENTS.md`, `docs/PLAN.md`, this file, and `docs/TODO.md`. Then open `docs
 
 ### Current verification status
 
-Slice 1 is committed and pushed and was verified previously. Slice 2 is implemented and verified on dev per §0 (typecheck, lint, build, 7 Vitest files = 91 passed + 1 expected skip, 1 Playwright menu smoke passed against production build, migration applied, menu seed applied/idempotent). Slice 2 is **not committed/pushed**. All later slices and production setup remain unverified/not started.
+Slice 1 and Slice 2 are committed/pushed and were verified previously. Slice 3 is implemented and verified on dev per §0 (typecheck, lint, build, 9 Vitest files = 109 passed + 1 expected skip, 2 Playwright order E2E tests passed against production build on port 3100, migration `0002_orders` applied to dev). Slice 3 is **not committed/pushed**. All later slices and production setup remain unverified/not started.

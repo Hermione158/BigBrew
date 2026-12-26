@@ -1,5 +1,12 @@
 import { z } from 'zod';
-import { parsePesosToCentavos, PRODUCT_SUBGROUPS } from './menu/shared';
+import { DRINK_SIZES, parsePesosToCentavos, PRODUCT_SUBGROUPS } from './menu/shared';
+import {
+  FRUIT_TEA_BASES,
+  MAX_LINE_ITEMS,
+  MAX_LINE_QUANTITY,
+  MAX_NOTE_LENGTH,
+  SUGAR_PERCENTS,
+} from './ordering/shared';
 import { ROLES } from './permissions';
 
 // Supabase Auth uses bcrypt, which only considers the first 72 bytes.
@@ -132,6 +139,56 @@ export const menuAddOnUpdateSchema = z
 export const menuIncludedAddOnSchema = z.object({
   categoryId: z.uuid(),
   addonId: z.uuid(),
+});
+
+const sugarPercentSchema = z.union([
+  z.literal(SUGAR_PERCENTS[0]),
+  z.literal(SUGAR_PERCENTS[1]),
+  z.literal(SUGAR_PERCENTS[2]),
+  z.literal(SUGAR_PERCENTS[3]),
+]);
+
+export const orderItemInputSchema = z.object({
+  productId: z.uuid(),
+  size: z.enum(DRINK_SIZES),
+  sugarPercent: sugarPercentSchema,
+  fruitTeaBase: z
+    .enum(FRUIT_TEA_BASES)
+    .nullable()
+    .optional()
+    .transform((value) => value ?? null),
+  extraAddonIds: z
+    .array(z.uuid())
+    .max(20)
+    .refine((ids) => new Set(ids).size === ids.length, 'Each extra add-on can only be added once per drink.'),
+  note: z
+    .string()
+    .trim()
+    .max(MAX_NOTE_LENGTH, `Note must be ${MAX_NOTE_LENGTH} characters or fewer.`)
+    .optional()
+    .transform((value) => (value ? value : null)),
+  quantity: z
+    .number()
+    .int('Quantity must be a whole number.')
+    .min(1, 'Quantity must be at least 1.')
+    .max(MAX_LINE_QUANTITY, `Quantity cannot be more than ${MAX_LINE_QUANTITY}.`),
+});
+
+export const createOrderSchema = z.object({
+  idempotencyKey: z.uuid(),
+  customerFirstName: z
+    .string()
+    .trim()
+    .min(1, "Enter the customer's first name.")
+    .max(100, 'Name is too long.'),
+  items: z
+    .array(orderItemInputSchema)
+    .min(1, 'Add at least one drink.')
+    .max(MAX_LINE_ITEMS, `An order can have at most ${MAX_LINE_ITEMS} drinks.`),
+});
+
+export const cancelOrderSchema = z.object({
+  orderId: z.uuid(),
 });
 
 export function firstIssue(error: z.ZodError): string {

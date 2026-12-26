@@ -7,6 +7,7 @@ import {
   jsonb,
   pgEnum,
   pgTable,
+  smallint,
   text,
   timestamp,
   uniqueIndex,
@@ -142,4 +143,120 @@ export const includedAddOns = pgTable(
     createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
   },
   (t) => [index('included_add_ons_addon_idx').on(t.addonId)],
+);
+
+export const orderStatus = pgEnum('order_status', [
+  'placed',
+  'paid',
+  'preparing',
+  'ready',
+  'claimed',
+  'cancelled',
+]);
+export const fruitTeaBase = pgEnum('fruit_tea_base', ['tea_based', 'water_based']);
+
+// Money/refund state is derived from payments/refunds, never stored here.
+export const orders = pgTable(
+  'orders',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    idempotencyKey: uuid('idempotency_key').notNull(),
+    customerFirstName: text('customer_first_name').notNull(),
+    fulfillmentStatus: orderStatus('fulfillment_status').notNull().default('placed'),
+    createdBy: uuid('created_by')
+      .notNull()
+      .references(() => users.id, { onDelete: 'restrict' }),
+    subtotalCentavos: integer('subtotal_centavos').notNull(),
+    discountCentavos: integer('discount_centavos').notNull().default(0),
+    exactTotalCentavos: integer('exact_total_centavos').notNull(),
+    payableCentavos: integer('payable_centavos').notNull(),
+    roundingAdjustmentCentavos: integer('rounding_adjustment_centavos').notNull(),
+    createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+    updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [
+    uniqueIndex('orders_idempotency_key_unique').on(t.idempotencyKey),
+    index('orders_created_at_idx').on(t.createdAt),
+    index('orders_status_created_at_idx').on(t.fulfillmentStatus, t.createdAt),
+    index('orders_created_by_idx').on(t.createdBy),
+    check('orders_first_name_nonempty', sql`length(btrim(${t.customerFirstName})) > 0`),
+    check('orders_subtotal_nonnegative', sql`${t.subtotalCentavos} >= 0`),
+    check(
+      'orders_discount_range',
+      sql`${t.discountCentavos} >= 0 AND ${t.discountCentavos} <= ${t.subtotalCentavos}`,
+    ),
+    check(
+      'orders_exact_total_matches',
+      sql`${t.exactTotalCentavos} = ${t.subtotalCentavos} - ${t.discountCentavos}`,
+    ),
+    check(
+      'orders_payable_whole_pesos',
+      sql`${t.payableCentavos} >= 0 AND ${t.payableCentavos} % 100 = 0`,
+    ),
+    check(
+      'orders_rounding_matches',
+      sql`${t.roundingAdjustmentCentavos} = ${t.exactTotalCentavos} - ${t.payableCentavos}`,
+    ),
+  ],
+);
+
+export const orderItems = pgTable(
+  'order_items',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    orderId: uuid('order_id')
+      .notNull()
+      .references(() => orders.id, { onDelete: 'restrict' }),
+    productId: uuid('product_id')
+      .notNull()
+      .references(() => products.id, { onDelete: 'restrict' }),
+    categoryId: uuid('category_id')
+      .notNull()
+      .references(() => categories.id, { onDelete: 'restrict' }),
+    size: drinkSize('size').notNull(),
+    sugarPercent: smallint('sugar_percent').notNull(),
+    fruitTeaBase: fruitTeaBase('fruit_tea_base'),
+    note: text('note'),
+    quantity: integer('quantity').notNull(),
+    basePriceCentavos: integer('base_price_centavos').notNull(),
+    unitPriceCentavos: integer('unit_price_centavos').notNull(),
+    lineTotalCentavos: integer('line_total_centavos').notNull(),
+    createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [
+    index('order_items_order_id_idx').on(t.orderId),
+    index('order_items_product_id_idx').on(t.productId),
+    index('order_items_category_id_idx').on(t.categoryId),
+    check('order_items_sugar_allowed', sql`${t.sugarPercent} IN (25, 50, 75, 100)`),
+    check('order_items_quantity_positive', sql`${t.quantity} >= 1`),
+    check('order_items_base_price_nonnegative', sql`${t.basePriceCentavos} >= 0`),
+    check('order_items_unit_at_least_base', sql`${t.unitPriceCentavos} >= ${t.basePriceCentavos}`),
+    check(
+      'order_items_line_total_matches',
+      sql`${t.lineTotalCentavos} = ${t.unitPriceCentavos} * ${t.quantity}`,
+    ),
+  ],
+);
+
+export const itemAddOns = pgTable(
+  'item_add_ons',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    orderItemId: uuid('order_item_id')
+      .notNull()
+      .references(() => orderItems.id, { onDelete: 'restrict' }),
+    addonId: uuid('addon_id')
+      .notNull()
+      .references(() => addOns.id, { onDelete: 'restrict' }),
+    isIncluded: boolean('is_included').notNull(),
+    priceCentavos: integer('price_centavos').notNull(),
+    createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [
+    uniqueIndex('item_add_ons_unique').on(t.orderItemId, t.addonId, t.isIncluded),
+    index('item_add_ons_order_item_id_idx').on(t.orderItemId),
+    index('item_add_ons_addon_id_idx').on(t.addonId),
+    check('item_add_ons_price_nonnegative', sql`${t.priceCentavos} >= 0`),
+    check('item_add_ons_included_is_free', sql`NOT ${t.isIncluded} OR ${t.priceCentavos} = 0`),
+  ],
 );

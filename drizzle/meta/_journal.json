@@ -15,6 +15,13 @@
       "when": 1798278275435,
       "tag": "0001_menu_catalog",
       "breakpoints": true
+    },
+    {
+      "idx": 2,
+      "version": "7",
+      "when": 1798280887863,
+      "tag": "0002_orders",
+      "breakpoints": true
     }
   ]
 }

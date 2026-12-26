@@ -44,7 +44,7 @@ Let the cashier build an order from the real BigBrew menu, calculate the correct
 
 1. Cashier enters the customer's first name once for the order (required; non-empty after trim).
 2. Cashier selects a category.
-3. Cashier selects a flavor.
+3. Cashier selects a flavor. For Praf, flavors are shown in two separate groups — **Cream-Based first, then Coffee-Based** (owner-confirmed 2026-12-26).
 4. Cashier selects a size (Medio or Grande).
 5. Cashier selects a sugar level (25/50/75/100).
 6. If Fruit Tea, the cashier selects Tea-Based or Water-Based.
@@ -111,7 +111,7 @@ Total: **5 categories, 46 flavors, 2 sizes**.
 | Cheesecake | ₱12 |
 | Cream Puff | ₱12 |
 
-The included add-on for a category is free. Any additional add-on is charged at the price above.
+The included add-on for a category is free. Any additional add-on is charged at the price above. **No free extras:** a paid extra must be active, `is_extra = true`, and priced above 0; the category's included add-on is attached automatically by the server as free (owner-confirmed 2026-12-26).
 
 **Whipped Cream** is included-only for Praf and is never offered as a paid extra (`is_extra = false` in `add_ons`). The catalog therefore has **9 add-on rows: 8 paid extras + Whipped Cream** (ADR-008). Crush Oreo is confirmed still current (2026-12-26).
 

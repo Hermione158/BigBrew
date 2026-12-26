@@ -14,6 +14,7 @@ export default async function AppLayout({ children }: { children: React.ReactNod
   const actor = await requireActor();
   const isOwner = can(actor.role, 'manage_users');
   const canManageMenu = can(actor.role, 'manage_menu');
+  const canTakeOrder = can(actor.role, 'take_order');
 
   return (
     <div className="mx-auto flex w-full max-w-2xl flex-1 flex-col">
@@ -43,6 +44,14 @@ export default async function AppLayout({ children }: { children: React.ReactNod
         <Link href="/home" className="flex min-h-12 flex-1 items-center justify-center text-sm font-medium">
           Home
         </Link>
+        {canTakeOrder ? (
+          <Link
+            href="/orders/new"
+            className="flex min-h-12 flex-1 items-center justify-center text-sm font-medium"
+          >
+            New order
+          </Link>
+        ) : null}
         {canManageMenu ? (
           <Link href="/menu" className="flex min-h-12 flex-1 items-center justify-center text-sm font-medium">
             Menu

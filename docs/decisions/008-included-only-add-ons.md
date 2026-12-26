@@ -50,7 +50,7 @@ Adopt Option A: add `add_ons.is_extra boolean NOT NULL DEFAULT true` (ADR-008).
 
 - Positive consequences: matches the owner's menu; no zero-peso extra shown to cashiers; single add-on table.
 - Negative consequences / trade-offs: an add-on can be hidden from ordering by unticking both extra and inclusion; staff must understand the flag.
-- Follow-up work: Slice 3 ordering must include the category's included add-on free and only `is_extra = true` add-ons as paid extras; already reflected in `docs/specifications/menu-and-ordering.md` and `data-model.md`.
+- **Follow-up work (done in Slice 3):** Slice 3 ordering includes the category's included add-on free and only `is_extra = true` add-ons as paid extras. The owner also confirmed on 2026-12-26: **no free extras** — paid extras must have a price above 0 (`menuAddOnCreateSchema`/`menuAddOnUpdateSchema` reject `is_extra = true` with price 0; the order action rejects any non-active, included-only, or zero-price extra and attaches the included add-on automatically).
 
 ## 6. Security, privacy, and data impact
 

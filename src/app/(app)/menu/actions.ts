@@ -4,6 +4,7 @@ import { eq } from 'drizzle-orm';
 import { revalidatePath } from 'next/cache';
 import { writeAudit } from '@/db/audit';
 import { getDb } from '@/db/client';
+import { isUniqueViolation } from '@/db/errors';
 import { addOns, categories, includedAddOns, priceRules, products } from '@/db/schema';
 import { requirePermission } from '@/lib/auth/current-user';
 import type { ProductSubGroup } from '@/lib/menu/shared';
@@ -19,15 +20,6 @@ import {
 } from '@/lib/validation';
 
 export type MenuActionState = { error?: string; success?: string };
-
-function isUniqueViolation(error: unknown): boolean {
-  let current = error as { code?: string; cause?: unknown } | undefined;
-  while (current && typeof current === 'object') {
-    if (current.code === '23505') return true;
-    current = current.cause as { code?: string; cause?: unknown } | undefined;
-  }
-  return false;
-}
 
 // Only Praf flavors have a Coffee-Based / Cream-Based sub-group.
 function normalizeSubGroup(categoryName: string, value: string): ProductSubGroup | null | 'invalid' {
