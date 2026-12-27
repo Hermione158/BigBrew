@@ -4,17 +4,17 @@
 - **Last updated:** 2026-12-27
 - **How to use:** Keep this short. Move finished items to `docs/PROGRESS.md`; do not leave completed work here.
 
-## 1. Now — Slice 5 commit approval, then Slice 6
+## 1. Now — Slice 6 next
 
-Gate 6 in progress. **Slice 1 (auth, roles, staff accounts)**, **Slice 2 (menu catalog and menu/price management)**, **Slice 3 (order creation and pricing)**, **Slice 4 (Senior/PWD discount and manual payment recording)**, and **ADR-009 validation hardening** are implemented, verified on dev, and committed/pushed (details/evidence in `docs/PROGRESS.md`). Slice 4 was `6c6493f`; validation hardening was `39de4b2`. **Slice 5 (Barista queue and fulfillment statuses)** is implemented and verified on dev 2026-12-27 (uncommitted; awaiting approval to commit/push).
+Gate 6 in progress. **Slice 1 (auth, roles, staff accounts)**, **Slice 2 (menu catalog and menu/price management)**, **Slice 3 (order creation and pricing)**, **Slice 4 (Senior/PWD discount and manual payment recording)**, **ADR-009 validation hardening**, and **Slice 5 (Barista queue and fulfillment statuses)** are implemented, verified on dev, and committed/pushed (details/evidence in `docs/PROGRESS.md`). Slice 4 was `6c6493f`; validation hardening was `39de4b2`; Slice 5 was approved, committed and pushed 2026-12-27 as `51501b2`.
 
 - [x] **Slice 4 — Senior/PWD discount and manual payment recording** (`docs/implementation-plan.md` §5 Slice 4): implemented and verified on dev 2026-12-26 (migration `0003_discounts_payments`, discount/payment actions, order screen UI, unit/integration/E2E tests; details in `docs/PROGRESS.md` §0.1). Approved, committed and pushed 2026-12-27 (`6c6493f`).
 - [x] Confirm validation rules raised 2026-12-27: Senior/PWD ID number optional; blank allowed; if entered, exactly 19-character `RR-PPMM-BBB-NNNNNNN` (2-4-3-7 digits with hyphens) for both Senior and PWD; customer first name required, max 100 chars, at least 2 letters, no digits, Unicode letters/spaces/period/hyphen/apostrophe only; invalid rejected clearly, never silently dropped (ADR-009).
 - [x] Apply confirmed 2026-12-27 rules to docs only (`docs/PLAN.md`, `docs/implementation-plan.md`, `docs/PROGRESS.md`, `docs/decisions/004` amendment + new `ADR-009`, specifications). Review/approve docs before committing.
 - [x] Inspected existing dev `orders.customer_first_name` and `discounts.id_number` rows 2026-12-27; showed invalid rows (`E`, `12`, `P`; discount `asdasdasdasdas`) and got explicit owner approval to delete the invalid rows (deleted with dependent rows).
 - [x] Implement validation hardening 2026-12-27: shared server/client validation, PostgreSQL check constraints (`drizzle/0004_validation_hardening.sql` applied to dev), mobile helper/errors and ID input that allows hyphens, unit/integration/E2E tests, fixture updates; typecheck/lint/build/full tests/E2E passed.
-- [x] Implement **Slice 5 — Barista queue and fulfillment statuses** 2026-12-27 (`/queue` page, minimized queue projection, strict `paid → preparing → ready → claimed` server actions with role checks, conflicts, audit, UI, unit/integration/E2E tests); verified on dev; awaiting approval to commit/push.
-- [ ] Commit/push Slice 5 after owner approval, then start **Slice 6 — Refund and remake handling** (`docs/implementation-plan.md` §5 Slice 6), followed by inventory, reports, audit/hardening.
+- [x] Implement **Slice 5 — Barista queue and fulfillment statuses** 2026-12-27 (`/queue` page, minimized queue projection, strict `paid → preparing → ready → claimed` server actions with role checks, conflicts, audit, UI, unit/integration/E2E tests); verified on dev; approved, committed and pushed 2026-12-27 (`51501b2`).
+- [ ] Start **Slice 6 — Refund and remake handling** (`docs/implementation-plan.md` §5 Slice 6), followed by inventory, reports, audit/hardening.
 
 ## 2. Before go-live (deferred until Slice 9/Gate 8)
 
@@ -32,7 +32,7 @@ Gate 6 in progress. **Slice 1 (auth, roles, staff accounts)**, **Slice 2 (menu c
 - [x] Slice 2: menu catalog and menu/prices management (implemented, verified on dev, committed/pushed 2026-12-26).
 - [x] Slice 3: order creation and pricing (implemented and verified on dev 2026-12-26; approved, committed/pushed as `b02707e` 2026-12-26).
 - [x] Slice 4: Senior/PWD discount and manual payment recording (implemented and verified on dev 2026-12-26; approved, committed/pushed as `6c6493f` 2026-12-27).
-- [x] Slice 5: barista queue and fulfillment statuses (implemented and verified on dev 2026-12-27; awaiting commit/push approval).
+- [x] Slice 5: barista queue and fulfillment statuses (implemented and verified on dev 2026-12-27; approved, committed/pushed as `51501b2`).
 - [ ] Slice 6: refund and remake handling.
 - [ ] Slice 7: ingredient inventory, stock movements, low stock, stock log.
 - [ ] Slice 8: reports and CSV/print.
@@ -56,4 +56,4 @@ Gate 6 in progress. **Slice 1 (auth, roles, staff accounts)**, **Slice 2 (menu c
 - Product rules confirmed 2026-12-26: "Red Velvet" spelling, Crush Oreo still current (₱15), Whipped Cream included-only for Praf (8 paid extras + Whipped Cream; ADR-008); no free extras (paid extras price above 0; quantity 1–99; note max 200 chars; audit order creation).
 - [x] Slice 4 implemented, verified on dev, approved, committed and pushed 2026-12-27 as `6c6493f`: migration `0003_discounts_payments` applied; typecheck/lint/build pass; `npm test` 9 files, 118 passed + 1 expected skip; 4 order E2E tests passed against production build on port 3100 (discount math, audited without ID data, manual payment wording, Cash/GCash).
 - [x] Validation rules confirmed 2026-12-27 and applied to docs only (ADR-009, ADR-004 amendment, PLAN/implementation-plan/PROGRESS/TODO, specs): ID number blank or exact `RR-PPMM-BBB-NNNNNNN` (2-4-3-7 digits with hyphens, same for Senior/PWD), invalid rejected clearly with no silent drop/auto-strip; first name max 100, at least 2 letters, no digits, allowed Unicode letters/spaces/period/hyphen/apostrophe. Implemented 2026-12-27 (code, migration `0004_validation_hardening`, tests; invalid dev rows deleted with explicit owner approval), committed/pushed as `39de4b2`.
-- [x] Slice 5 implemented and verified on dev 2026-12-27 (no migration needed): `/queue` with minimized projection, strict status actions/role checks/conflicts/audit, unit/integration/E2E tests; typecheck/lint/build pass; `npm test` 9 files = 126 passed + 1 expected skip; 5 order E2E tests passed on production build port 3100. Uncommitted pending approval.
+- [x] Slice 5 implemented and verified on dev 2026-12-27 (no migration needed): `/queue` with minimized projection, strict status actions/role checks/conflicts/audit, unit/integration/E2E tests; typecheck/lint/build pass; `npm test` 9 files = 126 passed + 1 expected skip; 5 order E2E tests passed on production build port 3100. Approved, committed/pushed as `51501b2`.

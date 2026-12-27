@@ -1,9 +1,9 @@
 # BigBrew — Progress and Session Handoff
 
 - **Last updated:** 2026-12-27
-- **Overall status:** Gates 0–5 complete. Gate 6 in progress — **Slice 1 (authentication, roles, staff accounts)** committed/pushed 2026-12-26 (`29d56ff`); **Slice 2 (menu catalog and menu/price management)** approved, committed/pushed 2026-12-26 (`30928e0`); **Slice 3 (order creation and pricing)** approved, committed/pushed 2026-12-26 (`b02707e`); **Slice 4 (Senior/PWD discount and manual payment recording)** implemented and verified on the dev Supabase project 2026-12-26, approved and committed/pushed 2026-12-27 (`6c6493f`); **ADR-009 order input validation hardening** implemented, verified, committed/pushed 2026-12-27 (`39de4b2`); **Slice 5 (Barista queue and fulfillment statuses)** implemented and verified 2026-12-27 (awaiting commit/push approval).
+- **Overall status:** Gates 0–5 complete. Gate 6 in progress — **Slice 1 (authentication, roles, staff accounts)** committed/pushed 2026-12-26 (`29d56ff`); **Slice 2 (menu catalog and menu/price management)** approved, committed/pushed 2026-12-26 (`30928e0`); **Slice 3 (order creation and pricing)** approved, committed/pushed 2026-12-26 (`b02707e`); **Slice 4 (Senior/PWD discount and manual payment recording)** implemented and verified on the dev Supabase project 2026-12-26, approved and committed/pushed 2026-12-27 (`6c6493f`); **ADR-009 order input validation hardening** implemented, verified, committed/pushed 2026-12-27 (`39de4b2`); **Slice 5 (Barista queue and fulfillment statuses)** implemented, verified, approved, committed/pushed 2026-12-27 (`51501b2`).
 - **Current SDLC phase:** Gate 6 — Implementation
-- **Current task:** Slice 5 implemented and verified 2026-12-27; awaiting commit/push approval; next is Slice 6 — Refund and remake handling.
+- **Current task:** Slice 5 completed 2026-12-27; next is Slice 6 — Refund and remake handling.
 
 > This is a concise handoff, not a conversation transcript. Update it after every meaningful session. Never invent completed work or test results.
 
@@ -44,7 +44,7 @@
 
 ### Not done / pending
 
-- Awaiting owner approval to commit/push Slice 5.
+- Slice 5 approved, committed and pushed 2026-12-27 as `51501b2` (docs status commit follows).
 - Slice 6 refunds/remakes (including excluding fully refunded orders from queue and blocking claim), later slices, and production setup not started.
 
 ## 0.1 Historical record (2026-12-27) — ADR-009 order input validation hardening
@@ -169,9 +169,9 @@
 
 ## 2. Repository and implementation state
 
-- **Git:** repository `C:\Users\micha\Downloads\BigBrew_Project` (own repo, `main`), HEAD `39de4b2` (ADR-009 validation hardening, committed/pushed 2026-12-27). Slice 4 feature commit `6c6493f`; Slice 3 `b02707e`; Slice 2 `30928e0`; Slice 1 `29d56ff`; earlier `c2a732f`, `7a05a17`, `6140cb5`.
-- **Working tree:** Slice 5 code (`queue` page/actions/client buttons, shared transitions/validation, queue read model, nav/home links), tests, and docs updates (`PLAN.md`, `PROGRESS.md`, `TODO.md`) uncommitted, awaiting commit/push approval. `.env.local` is ignored and was never staged.
-- **Docs status update:** Slice 5 implemented and verified 2026-12-27 (awaiting commit/push). Slice 4 is committed/pushed (`6c6493f`); validation hardening is committed/pushed (`39de4b2`); Slice 6 next after Slice 5 commit.
+- **Git:** repository `C:\Users\micha\Downloads\BigBrew_Project` (own repo, `main`), Slice 5 feature commit `51501b2` (committed/pushed 2026-12-27). Validation hardening `39de4b2`; Slice 4 `6c6493f`; Slice 3 `b02707e`; Slice 2 `30928e0`; Slice 1 `29d56ff`; earlier `c2a732f`, `7a05a17`, `6140cb5`.
+- **Working tree:** clean after the Slice 5 docs status update. `.env.local` is ignored and was never staged.
+- **Docs status update:** Slice 5 approved, committed/pushed 2026-12-27 (`51501b2`). Slice 6 next.
 - **Local env names:** `NEXT_PUBLIC_SUPABASE_URL`, `NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY`, `SUPABASE_SECRET_KEY`, `DATABASE_URL` (transaction pooler 6543 + `?sslmode=require`). No secrets are recorded in docs.
 - **Development Supabase project:** created 2026-12-25 (`bigbrew-dev`), public signup disabled, automatic RLS/table grants off, Data API on but blocked for app tables via grants + RLS. Migrations `0000` + `0001` + `0002` + `0003_discounts_payments` + `0004_validation_hardening` applied; menu seeded; real dev Owner seeded by owner (owner-reported, not re-checked here). Existing invalid dev rows were inspected and deleted with explicit owner approval before migration `0004`.
 - **Production Supabase project:** not created (deferred).
@@ -226,19 +226,18 @@ Immediate:
 - [x] Real dev Owner seeded (owner-reported 2026-12-26).
 - [x] 2026-12-27 validation rules confirmed and documented (docs-only; ADR-009, ADR-004 amendment, specs/PLAN/PROGRESS/TODO).
 - [x] Implement 2026-12-27 order input validation hardening and verify (server validation + DB check constraints `0004` + mobile UI + unit/integration/E2E tests). Committed/pushed 2026-12-27 (`39de4b2`).
-- [x] Slice 5 — Barista queue and fulfillment statuses implemented and verified 2026-12-27 (awaiting commit/push approval).
-- [ ] Commit/push Slice 5 after owner approval, then start Slice 6 — Refund and remake handling.
+- [x] Slice 5 — Barista queue and fulfillment statuses implemented, verified, approved, committed/pushed 2026-12-27 (`51501b2`).
+- [ ] Start Slice 6 — Refund and remake handling.
 
 ## 6. Recommended next task
 
-1. Commit/push Slice 5 after explicit approval (if not already committed).
-2. Start **Slice 6 — Refund and remake handling** (`docs/implementation-plan.md` §5 Slice 6; `ux-flows.md` §8; `payments-discounts-refunds.md`; `roles-permissions.md` §3): migration for `refunds`, `refund_lines`, `remakes` + RLS lockdown, remake record/Done actions, refund approval action (Manager/Owner only, cash only, per-drink caps, final full-refund remainder), derived money states (`unpaid`/`paid`/`partially_refunded`/`refunded`), exclude fully refunded orders from the queue and block claiming (extend Slice 5 `getQueueOrders`/`advanceOrderStatus` shortcut), UI and tests.
+1. Start **Slice 6 — Refund and remake handling** (`docs/implementation-plan.md` §5 Slice 6; `ux-flows.md` §8; `payments-discounts-refunds.md`; `roles-permissions.md` §3): migration for `refunds`, `refund_lines`, `remakes` + RLS lockdown, remake record/Done actions, refund approval action (Manager/Owner only, cash only, per-drink caps, final full-refund remainder), derived money states (`unpaid`/`paid`/`partially_refunded`/`refunded`), exclude fully refunded orders from the queue and block claiming (extend Slice 5 `getQueueOrders`/`advanceOrderStatus` shortcut), UI and tests.
 
 ## 7. Session handoff
 
 ### Start here next session
 
-Read `AGENTS.md`, `docs/PLAN.md`, this file, and `docs/TODO.md`. Verify the working tree/commit state first — Slice 5 was implemented and verified 2026-12-27; confirm whether it was committed/pushed after approval (validation hardening `39de4b2`, Slice 4 `6c6493f`). Open `docs/implementation-plan.md` §5 Slice 6 and the relevant specs (`ux-flows.md` §8, `payments-discounts-refunds.md`, `roles-permissions.md` §3, `data-model.md`).
+Read `AGENTS.md`, `docs/PLAN.md`, this file, and `docs/TODO.md`. Verify the working tree/commit state first — Slice 5 was committed/pushed 2026-12-27 as `51501b2` (validation hardening `39de4b2`, Slice 4 `6c6493f`). Open `docs/implementation-plan.md` §5 Slice 6 and the relevant specs (`ux-flows.md` §8, `payments-discounts-refunds.md`, `roles-permissions.md` §3, `data-model.md`).
 
 ### Important context to preserve
 
@@ -260,4 +259,4 @@ Read `AGENTS.md`, `docs/PLAN.md`, this file, and `docs/TODO.md`. Verify the work
 
 ### Current verification status
 
-Slices 1–4 and ADR-009 validation hardening are committed/pushed (`29d56ff`, `30928e0`, `b02707e`, `6c6493f`, `39de4b2`). Slice 5 is implemented and verified on dev per §0 (no migration needed; typecheck, lint, build pass; `npm test` 9 files = 126 passed + 1 expected skip; 5 Playwright order E2E tests passed against production build on port 3100); uncommitted pending explicit approval. Slice 6, later slices, and production setup remain not started.
+Slices 1–5 and ADR-009 validation hardening are committed/pushed (`29d56ff`, `30928e0`, `b02707e`, `6c6493f`, `39de4b2`, `51501b2`). Slice 5 is implemented and verified on dev per §0 (no migration needed; typecheck, lint, build pass; `npm test` 9 files = 126 passed + 1 expected skip; 5 Playwright order E2E tests passed against production build on port 3100). Slice 6, later slices, and production setup remain not started.
