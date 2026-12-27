@@ -1,16 +1,18 @@
 import { randomUUID } from 'node:crypto';
 import { loadEnvFile } from 'node:process';
-import { expect, test } from '@playwright/test';
+import { expect, test, type Page } from '@playwright/test';
 import { eq, inArray } from 'drizzle-orm';
 import { createDb } from '../../src/db/client';
 import {
   addOns,
   auditLogs,
   categories,
+  discounts,
   includedAddOns,
   itemAddOns,
   orderItems,
   orders,
+  payments,
   priceRules,
   products,
   users,
@@ -37,9 +39,12 @@ const categoryName = `E2E Order Category ${runId}`;
 const flavorName = `E2E Order Flavor ${runId}`;
 const includedAddonName = `E2E Included ${runId}`;
 const extraAddonName = `E2E Extra ${runId}`;
+const discountCategoryName = `E2E Discount Category ${runId}`;
+const discountFlavorName = `E2E Discount Flavor ${runId}`;
 let cashierId = '';
 let baristaId = '';
 let categoryId = '';
+let discountCategoryId = '';
 let includedAddonId = '';
 let extraAddonId = '';
 
@@ -106,6 +111,20 @@ test.describe('order creation and cancellation', () => {
       includedAddonId = insertedAddons.find((row) => row.name === includedAddonName)!.id;
       extraAddonId = insertedAddons.find((row) => row.name === extraAddonName)!.id;
       await db.insert(includedAddOns).values({ categoryId, addonId: includedAddonId });
+
+      // A ₱71.00 Medio drink for the Senior/PWD discount → ₱56.80 exact → ₱56.00 payable.
+      const [discountCategory] = await db
+        .insert(categories)
+        .values({ name: discountCategoryName, displayOrder: 921 })
+        .returning({ id: categories.id });
+      discountCategoryId = discountCategory.id;
+      await db.insert(priceRules).values([
+        { categoryId: discountCategoryId, size: 'medio', priceCentavos: 7100 },
+        { categoryId: discountCategoryId, size: 'grande', priceCentavos: 8100 },
+      ]);
+      await db
+        .insert(products)
+        .values({ categoryId: discountCategoryId, name: discountFlavorName, isActive: true });
     } finally {
       await client.end({ timeout: 2 });
     }
@@ -123,6 +142,8 @@ test.describe('order creation and cancellation', () => {
             )
           : [];
       if (orderIds.length > 0) {
+        await db.delete(payments).where(inArray(payments.orderId, orderIds));
+        await db.delete(discounts).where(inArray(discounts.orderId, orderIds));
         const itemIds = (
           await db.select({ id: orderItems.id }).from(orderItems).where(inArray(orderItems.orderId, orderIds))
         ).map((row) => row.id);
@@ -140,6 +161,11 @@ test.describe('order creation and cancellation', () => {
         await db.delete(priceRules).where(eq(priceRules.categoryId, categoryId));
         await db.delete(products).where(eq(products.categoryId, categoryId));
         await db.delete(categories).where(eq(categories.id, categoryId));
+      }
+      if (discountCategoryId) {
+        await db.delete(priceRules).where(eq(priceRules.categoryId, discountCategoryId));
+        await db.delete(products).where(eq(products.categoryId, discountCategoryId));
+        await db.delete(categories).where(eq(categories.id, discountCategoryId));
       }
       if (extraAddonId) {
         await db.delete(addOns).where(eq(addOns.id, extraAddonId));
@@ -275,5 +301,170 @@ test.describe('order creation and cancellation', () => {
 
     await page.goto(`/orders/${randomUUID()}`);
     await expect(page).toHaveURL(/\/home\?denied=1$/);
+  });
+
+  async function signInCashier(page: Page) {
+    await page.goto('/sign-in');
+    await page.getByLabel('Email').fill(cashierEmail);
+    await page.getByLabel('Password').fill(password);
+    await page.getByRole('button', { name: 'Sign in' }).click();
+    await expect(page).toHaveURL(/\/home$/);
+  }
+
+  async function createDiscountOrder(page: Page, firstName: string) {
+    await page.getByRole('link', { name: 'New order' }).first().click();
+    await expect(page).toHaveURL(/\/orders\/new$/);
+    await page.getByLabel('Customer first name').fill(firstName);
+    await page.getByRole('button', { name: discountCategoryName, exact: true }).click();
+    await page.getByRole('button', { name: discountFlavorName, exact: true }).click();
+    await page.getByRole('button', { name: 'Medio (₱71.00)', exact: true }).click();
+    await page.getByRole('button', { name: '50%', exact: true }).click();
+    await expect(page.getByText('Per drink: ₱71.00 · Line total: ₱71.00')).toBeVisible();
+    await page.getByRole('button', { name: 'Add drink' }).click();
+    await expect(page.getByText('Subtotal: ₱71.00')).toBeVisible();
+    await page.getByRole('button', { name: 'Confirm order' }).click();
+    await expect(page).toHaveURL(/\/orders\/[0-9a-f-]+$/);
+    const orderId = page.url().split('/').pop()!;
+    await expect(page.getByText('Placed · Unpaid')).toBeVisible();
+    return orderId;
+  }
+
+  test('Cashier applies Senior/PWD discount with ID fields and marks GCash paid', async ({ page }) => {
+    await signInCashier(page);
+    const orderId = await createDiscountOrder(page, `Discount Guest ${runId}`);
+    const totals = page.locator('dl');
+    await expect(totals).toContainText('Exact total');
+    await expect(totals).toContainText('₱71.00');
+
+    await page.getByRole('button', { name: 'Apply Senior/PWD discount' }).click();
+    await expect(
+      page.getByRole('heading', { name: 'Check the physical Senior/PWD ID first' }),
+    ).toBeVisible();
+    await page.getByLabel('ID type (optional)').selectOption('senior');
+    await page.getByLabel('ID number (optional)').fill(`TEST-ID-${runId}`);
+    await page.getByRole('button', { name: 'Confirm discount' }).click();
+
+    await expect(totals).toContainText('Senior/PWD 20%');
+    await expect(totals).toContainText('−₱14.20');
+    await expect(totals).toContainText('₱56.80');
+    await expect(totals).toContainText('−₱0.80');
+    await expect(totals).toContainText('₱56.00');
+    await expect(page.getByRole('button', { name: 'Discount applied' })).toBeDisabled();
+    await expect(page.getByText('Applied by E2E Order Cashier')).toBeVisible();
+    await expect(page.getByText(`ID: Senior · TEST-ID-${runId}`)).toBeVisible();
+
+    const { client, db } = createDb(process.env.DATABASE_URL!);
+    try {
+      const [discount] = await db.select().from(discounts).where(eq(discounts.orderId, orderId));
+      expect(discount).toMatchObject({
+        type: 'senior_pwd',
+        rateBps: 2000,
+        amountCentavos: 1420,
+        idType: 'senior',
+        idNumber: `TEST-ID-${runId}`,
+        appliedBy: cashierId,
+      });
+      const [order] = await db.select().from(orders).where(eq(orders.id, orderId));
+      expect(order).toMatchObject({
+        subtotalCentavos: 7100,
+        discountCentavos: 1420,
+        exactTotalCentavos: 5680,
+        payableCentavos: 5600,
+        roundingAdjustmentCentavos: 80,
+        fulfillmentStatus: 'placed',
+      });
+      const audits = await db.select().from(auditLogs).where(eq(auditLogs.entityId, orderId));
+      const discountAudit = audits.find((row) => row.action === 'order.discount_applied');
+      expect(discountAudit?.actorId).toBe(cashierId);
+      expect(JSON.stringify(discountAudit)).not.toContain(`TEST-ID-${runId}`);
+      expect(JSON.stringify(discountAudit)).not.toContain('id_number');
+    } finally {
+      await client.end({ timeout: 2 });
+    }
+
+    await page.getByRole('button', { name: 'GCash ₱56.00', exact: true }).click();
+    await expect(
+      page.getByText('Check the GCash screenshot and amount. The system does not verify GCash.'),
+    ).toBeVisible();
+    await expect(
+      page.getByText('Mark as paid: GCash ₱56.00 — manually checked by you'),
+    ).toBeVisible();
+    await page.getByRole('button', { name: 'Confirm payment' }).click();
+
+    await expect(page.getByText('Paid · manually marked as paid by E2E Order Cashier')).toBeVisible();
+    await expect(page.getByText(/^Manually marked as paid by E2E Order Cashier ·/)).toBeVisible();
+    await expect(page.getByText('Order sent to barista queue.')).toBeVisible();
+    await expect(page.getByRole('button', { name: 'GCash ₱56.00' })).toHaveCount(0);
+    await expect(page.locator('body')).not.toContainText(/verified/i);
+
+    const { client: verifyClient, db: verifyDb } = createDb(process.env.DATABASE_URL!);
+    try {
+      const rows = await verifyDb.select().from(payments).where(eq(payments.orderId, orderId));
+      expect(rows).toHaveLength(1);
+      expect(rows[0]).toMatchObject({
+        orderId,
+        method: 'gcash',
+        amountCentavos: 5600,
+        status: 'manual_paid',
+        markedBy: cashierId,
+      });
+      const [order] = await verifyDb.select().from(orders).where(eq(orders.id, orderId));
+      expect(order.fulfillmentStatus).toBe('paid');
+      const audits = await verifyDb.select().from(auditLogs).where(eq(auditLogs.entityId, orderId));
+      const paymentAudits = audits.filter((row) => row.action === 'order.payment_marked');
+      expect(paymentAudits).toHaveLength(1);
+      expect(JSON.stringify(paymentAudits[0])).not.toMatch(/verified/i);
+    } finally {
+      await verifyClient.end({ timeout: 2 });
+    }
+  });
+
+  test('Cashier applies discount with blank ID fields and marks Cash paid', async ({ page }) => {
+    await signInCashier(page);
+    const orderId = await createDiscountOrder(page, `Cash Guest ${runId}`);
+
+    await page.getByRole('button', { name: 'Apply Senior/PWD discount' }).click();
+    await expect(page.getByLabel('ID type (optional)')).toHaveValue('');
+    await expect(page.getByLabel('ID number (optional)')).toHaveValue('');
+    await page.getByRole('button', { name: 'Confirm discount' }).click();
+    await expect(page.getByRole('button', { name: 'Discount applied' })).toBeDisabled();
+    await expect(page.getByText('Applied by E2E Order Cashier')).toBeVisible();
+    await expect(page.getByText(/^ID:/)).toHaveCount(0);
+
+    const { client, db } = createDb(process.env.DATABASE_URL!);
+    try {
+      const [discount] = await db.select().from(discounts).where(eq(discounts.orderId, orderId));
+      expect(discount).toMatchObject({
+        amountCentavos: 1420,
+        idType: null,
+        idNumber: null,
+        appliedBy: cashierId,
+      });
+    } finally {
+      await client.end({ timeout: 2 });
+    }
+
+    await page.getByRole('button', { name: 'Cash ₱56.00', exact: true }).click();
+    await expect(page.getByText('Mark as paid: Cash ₱56.00 — manually checked by you')).toBeVisible();
+    await page.getByRole('button', { name: 'Confirm payment' }).click();
+    await expect(page.getByText('Paid · manually marked as paid by E2E Order Cashier')).toBeVisible();
+    await expect(page.locator('body')).not.toContainText(/verified/i);
+
+    const { client: verifyClient, db: verifyDb } = createDb(process.env.DATABASE_URL!);
+    try {
+      const rows = await verifyDb.select().from(payments).where(eq(payments.orderId, orderId));
+      expect(rows).toHaveLength(1);
+      expect(rows[0]).toMatchObject({
+        method: 'cash',
+        amountCentavos: 5600,
+        status: 'manual_paid',
+        markedBy: cashierId,
+      });
+      const [order] = await verifyDb.select().from(orders).where(eq(orders.id, orderId));
+      expect(order.fulfillmentStatus).toBe('paid');
+      expect(order.payableCentavos).toBe(5600);
+    } finally {
+      await verifyClient.end({ timeout: 2 });
+    }
   });
 });

@@ -1,10 +1,13 @@
 import { z } from 'zod';
 import { DRINK_SIZES, parsePesosToCentavos, PRODUCT_SUBGROUPS } from './menu/shared';
 import {
+  DISCOUNT_ID_TYPES,
   FRUIT_TEA_BASES,
+  MAX_DISCOUNT_ID_NUMBER_LENGTH,
   MAX_LINE_ITEMS,
   MAX_LINE_QUANTITY,
   MAX_NOTE_LENGTH,
+  PAYMENT_METHODS,
   SUGAR_PERCENTS,
 } from './ordering/shared';
 import { ROLES } from './permissions';
@@ -189,6 +192,29 @@ export const createOrderSchema = z.object({
 
 export const cancelOrderSchema = z.object({
   orderId: z.uuid(),
+});
+
+// Senior/PWD ID fields are optional; blank values are stored as null. Strict so totals/amounts are never client-supplied.
+export const applyDiscountSchema = z.strictObject({
+  orderId: z.uuid(),
+  idType: z
+    .union([z.enum(DISCOUNT_ID_TYPES), z.literal('')])
+    .optional()
+    .transform((value) => (value ? value : null)),
+  idNumber: z
+    .string()
+    .trim()
+    .max(
+      MAX_DISCOUNT_ID_NUMBER_LENGTH,
+      `ID number must be ${MAX_DISCOUNT_ID_NUMBER_LENGTH} characters or fewer.`,
+    )
+    .optional()
+    .transform((value) => (value ? value : null)),
+});
+
+export const markOrderPaidSchema = z.strictObject({
+  orderId: z.uuid(),
+  method: z.enum(PAYMENT_METHODS),
 });
 
 export function firstIssue(error: z.ZodError): string {

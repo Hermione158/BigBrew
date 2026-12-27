@@ -145,6 +145,11 @@ export const includedAddOns = pgTable(
   (t) => [index('included_add_ons_addon_idx').on(t.addonId)],
 );
 
+export const paymentMethod = pgEnum('payment_method', ['cash', 'gcash']);
+export const paymentStatus = pgEnum('payment_status', ['manual_paid']);
+export const discountType = pgEnum('discount_type', ['senior_pwd']);
+export const seniorPwdIdType = pgEnum('senior_pwd_id_type', ['senior', 'pwd']);
+
 export const orderStatus = pgEnum('order_status', [
   'placed',
   'paid',
@@ -258,5 +263,56 @@ export const itemAddOns = pgTable(
     index('item_add_ons_addon_id_idx').on(t.addonId),
     check('item_add_ons_price_nonnegative', sql`${t.priceCentavos} >= 0`),
     check('item_add_ons_included_is_free', sql`NOT ${t.isIncluded} OR ${t.priceCentavos} = 0`),
+  ],
+);
+
+// Payments are manual: the cashier records them after checking cash or the GCash screenshot. No gateway.
+export const payments = pgTable(
+  'payments',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    orderId: uuid('order_id')
+      .notNull()
+      .references(() => orders.id, { onDelete: 'restrict' }),
+    method: paymentMethod('method').notNull(),
+    amountCentavos: integer('amount_centavos').notNull(),
+    status: paymentStatus('status').notNull().default('manual_paid'),
+    markedBy: uuid('marked_by')
+      .notNull()
+      .references(() => users.id, { onDelete: 'restrict' }),
+    markedAt: timestamp('marked_at', { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [
+    uniqueIndex('payments_order_id_unique').on(t.orderId),
+    check('payments_amount_nonnegative', sql`${t.amountCentavos} >= 0`),
+  ],
+);
+
+// Senior/PWD ID type and number are optional and stay on this table only (never in audit logs or reports).
+export const discounts = pgTable(
+  'discounts',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    orderId: uuid('order_id')
+      .notNull()
+      .references(() => orders.id, { onDelete: 'restrict' }),
+    type: discountType('type').notNull(),
+    rateBps: integer('rate_bps').notNull(),
+    amountCentavos: integer('amount_centavos').notNull(),
+    idType: seniorPwdIdType('id_type'),
+    idNumber: text('id_number'),
+    appliedBy: uuid('applied_by')
+      .notNull()
+      .references(() => users.id, { onDelete: 'restrict' }),
+    appliedAt: timestamp('applied_at', { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [
+    uniqueIndex('discounts_order_id_unique').on(t.orderId),
+    check('discounts_rate_is_20_percent', sql`${t.rateBps} = 2000`),
+    check('discounts_amount_nonnegative', sql`${t.amountCentavos} >= 0`),
+    check(
+      'discounts_id_number_length',
+      sql`${t.idNumber} IS NULL OR (length(btrim(${t.idNumber})) > 0 AND length(${t.idNumber}) <= 64)`,
+    ),
   ],
 );

@@ -1,6 +1,10 @@
 import { describe, expect, it } from 'vitest';
-import { calculateOrderTotals } from '@/lib/ordering/pricing';
-import { createOrderSchema } from '@/lib/validation';
+import { calculateOrderTotals, calculateSeniorPwdDiscount } from '@/lib/ordering/pricing';
+import {
+  applyDiscountSchema,
+  createOrderSchema,
+  markOrderPaidSchema,
+} from '@/lib/validation';
 
 const ID_A = '00000000-0000-4000-8000-000000000001';
 const ID_B = '00000000-0000-4000-8000-000000000002';
@@ -64,6 +68,111 @@ describe('order pricing in integer centavos', () => {
     expect(() => calculateOrderTotals([{ basePriceCentavos: 100, extraAddonPricesCentavos: [-5], quantity: 1 }])).toThrow();
     expect(() => calculateOrderTotals([{ basePriceCentavos: 100, extraAddonPricesCentavos: [], quantity: 0 }])).toThrow();
     expect(() => calculateOrderTotals([{ basePriceCentavos: 100, extraAddonPricesCentavos: [], quantity: 1 }], 101)).toThrow();
+  });
+});
+
+describe('Senior/PWD discount math in integer centavos', () => {
+  it('computes 20% of the subtotal and drops any fractional centavo', () => {
+    expect(calculateSeniorPwdDiscount(7100)).toBe(1420);
+    expect(calculateSeniorPwdDiscount(0)).toBe(0);
+    expect(calculateSeniorPwdDiscount(2999)).toBe(599);
+  });
+
+  it('IP4-01: applies the discount first, then truncates to whole pesos (₱71.00 → ₱56.80 → ₱56.00)', () => {
+    const totals = calculateOrderTotals(
+      [{ basePriceCentavos: 7100, extraAddonPricesCentavos: [], quantity: 1 }],
+      calculateSeniorPwdDiscount(7100),
+    );
+    expect(totals.subtotalCentavos).toBe(7100);
+    expect(totals.discountCentavos).toBe(1420);
+    expect(totals.exactTotalCentavos).toBe(5680);
+    expect(totals.payableCentavos).toBe(5600);
+    expect(totals.roundingAdjustmentCentavos).toBe(80);
+  });
+
+  it('handles already-whole discounted totals and .99 boundaries', () => {
+    const whole = calculateOrderTotals(
+      [{ basePriceCentavos: 5000, extraAddonPricesCentavos: [], quantity: 1 }],
+      calculateSeniorPwdDiscount(5000),
+    );
+    expect(whole.exactTotalCentavos).toBe(4000);
+    expect(whole.payableCentavos).toBe(4000);
+    expect(whole.roundingAdjustmentCentavos).toBe(0);
+
+    // ₱74.99 − floor(20%) ₱14.99 = ₱60.00 exactly.
+    const boundary = calculateOrderTotals(
+      [{ basePriceCentavos: 7499, extraAddonPricesCentavos: [], quantity: 1 }],
+      calculateSeniorPwdDiscount(7499),
+    );
+    expect(boundary.discountCentavos).toBe(1499);
+    expect(boundary.exactTotalCentavos).toBe(6000);
+    expect(boundary.payableCentavos).toBe(6000);
+    expect(boundary.roundingAdjustmentCentavos).toBe(0);
+
+    // ₱71.99 − floor(20%) ₱14.39 = ₱57.60 → payable ₱57.00, adjustment ₱0.60.
+    const cents = calculateOrderTotals(
+      [{ basePriceCentavos: 7199, extraAddonPricesCentavos: [], quantity: 1 }],
+      calculateSeniorPwdDiscount(7199),
+    );
+    expect(cents.exactTotalCentavos).toBe(5760);
+    expect(cents.payableCentavos).toBe(5700);
+    expect(cents.roundingAdjustmentCentavos).toBe(60);
+  });
+});
+
+describe('discount and manual payment input validation', () => {
+  const orderId = ID_A;
+
+  it('accepts optional Senior/PWD ID fields and stores blanks as null', () => {
+    const omitted = applyDiscountSchema.safeParse({ orderId });
+    expect(omitted.success).toBe(true);
+    if (omitted.success) {
+      expect(omitted.data.idType).toBeNull();
+      expect(omitted.data.idNumber).toBeNull();
+    }
+
+    const blank = applyDiscountSchema.safeParse({ orderId, idType: '', idNumber: '   ' });
+    expect(blank.success).toBe(true);
+    if (blank.success) {
+      expect(blank.data.idType).toBeNull();
+      expect(blank.data.idNumber).toBeNull();
+    }
+
+    const filled = applyDiscountSchema.safeParse({
+      orderId,
+      idType: 'senior',
+      idNumber: '  TEST-ID-123  ',
+    });
+    expect(filled.success).toBe(true);
+    if (filled.success) {
+      expect(filled.data.idType).toBe('senior');
+      expect(filled.data.idNumber).toBe('TEST-ID-123');
+    }
+  });
+
+  it('rejects invalid ID fields, bad ids, and client-supplied amounts', () => {
+    for (const input of [
+      { orderId, idType: 'vip' },
+      { orderId, idNumber: 'x'.repeat(65) },
+      { orderId: 'not-a-uuid' },
+      { orderId, amountCentavos: 100 },
+      { orderId, discountCentavos: 100 },
+    ]) {
+      expect(applyDiscountSchema.safeParse(input).success, JSON.stringify(input)).toBe(false);
+    }
+    expect(applyDiscountSchema.safeParse({ orderId, idNumber: 'x'.repeat(64) }).success).toBe(true);
+  });
+
+  it('accepts only Cash/GCash and rejects client-supplied payment amounts', () => {
+    expect(markOrderPaidSchema.safeParse({ orderId, method: 'cash' }).success).toBe(true);
+    expect(markOrderPaidSchema.safeParse({ orderId, method: 'gcash' }).success).toBe(true);
+    for (const input of [
+      { orderId, method: 'card' },
+      { orderId, method: 'cash', amountCentavos: 100 },
+      { orderId: 'not-a-uuid', method: 'cash' },
+    ]) {
+      expect(markOrderPaidSchema.safeParse(input).success, JSON.stringify(input)).toBe(false);
+    }
   });
 });
 

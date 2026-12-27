@@ -1,16 +1,23 @@
 import { randomUUID } from 'node:crypto';
 import { and, eq, inArray } from 'drizzle-orm';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
-import { cancelOrder, createOrder } from '@/app/(app)/orders/actions';
+import {
+  applyDiscount,
+  cancelOrder,
+  createOrder,
+  markOrderPaid,
+} from '@/app/(app)/orders/actions';
 import { createDb } from '@/db/client';
 import {
   addOns,
   auditLogs,
   categories,
+  discounts,
   includedAddOns,
   itemAddOns,
   orderItems,
   orders,
+  payments,
   priceRules,
   products,
   users,
@@ -75,6 +82,7 @@ describe.skipIf(!hasEnv)('order creation and pricing on the development Supabase
   let cashierId = '';
   let managerId = '';
   let baristaId = '';
+  let ownerId = '';
   const actorIds: string[] = [];
 
   let tempCategoryId = '';
@@ -124,7 +132,8 @@ describe.skipIf(!hasEnv)('order creation and pricing on the development Supabase
     cashierId = randomUUID();
     managerId = randomUUID();
     baristaId = randomUUID();
-    actorIds.push(cashierId, managerId, baristaId);
+    ownerId = randomUUID();
+    actorIds.push(cashierId, managerId, baristaId, ownerId);
     await db.insert(users).values([
       {
         id: cashierId,
@@ -147,6 +156,14 @@ describe.skipIf(!hasEnv)('order creation and pricing on the development Supabase
         name: 'Order Barista',
         email: `order-barista-${runId}@example.invalid`,
         role: 'barista',
+        isActive: true,
+        mustChangePassword: false,
+      },
+      {
+        id: ownerId,
+        name: 'Order Owner',
+        email: `order-owner-${runId}@example.invalid`,
+        role: 'owner',
         isActive: true,
         mustChangePassword: false,
       },
@@ -230,6 +247,8 @@ describe.skipIf(!hasEnv)('order creation and pricing on the development Supabase
       await db.select({ id: orders.id }).from(orders).where(inArray(orders.createdBy, actorIds))
     ).map((row) => row.id);
     if (createdOrderIds.length > 0) {
+      await db.delete(payments).where(inArray(payments.orderId, createdOrderIds));
+      await db.delete(discounts).where(inArray(discounts.orderId, createdOrderIds));
       const itemIds = (
         await db
           .select({ id: orderItems.id })
@@ -609,8 +628,364 @@ describe.skipIf(!hasEnv)('order creation and pricing on the development Supabase
     expect(detail!.items[0].addOns).toHaveLength(2);
     expect(detail!.items[0].addOns.some((addon) => addon.isIncluded)).toBe(true);
     expect(detail!.items[0].addOns.some((addon) => !addon.isIncluded)).toBe(true);
+    expect(detail!.moneyState).toBe('unpaid');
+    expect(detail!.payment).toBeNull();
+    expect(detail!.discount).toBeNull();
     expect(await getOrderDetail(randomUUID())).toBeNull();
 
+    asActor(null);
+  });
+
+  it('IP4-01: ₱71.00 order with Senior/PWD → ₱56.00 payable for Cash and GCash', async () => {
+    asActor(cashierId);
+    await db.update(priceRules).set({ priceCentavos: 7100 }).where(eq(priceRules.id, tempPriceMedioId));
+    try {
+      const cashOrder = await createOrder(orderPayload({ items: [await tempItem()] }));
+      const gcashOrder = await createOrder(orderPayload({ items: [await tempItem()] }));
+      expect(cashOrder.orderId).toBeTruthy();
+      expect(gcashOrder.orderId).toBeTruthy();
+
+      for (const orderId of [cashOrder.orderId!, gcashOrder.orderId!]) {
+        const applied = await applyDiscount({ orderId });
+        expect(applied.success).toBe('Senior/PWD discount applied.');
+      }
+
+      const cashDetail = await getOrderDetail(cashOrder.orderId!);
+      expect(cashDetail!.subtotalCentavos).toBe(7100);
+      expect(cashDetail!.discountCentavos).toBe(1420);
+      expect(cashDetail!.exactTotalCentavos).toBe(5680);
+      expect(cashDetail!.payableCentavos).toBe(5600);
+      expect(cashDetail!.roundingAdjustmentCentavos).toBe(80);
+      expect(cashDetail!.moneyState).toBe('unpaid');
+      expect(cashDetail!.discount).toMatchObject({
+        type: 'senior_pwd',
+        rateBps: 2000,
+        amountCentavos: 1420,
+        idType: null,
+        idNumber: null,
+        appliedBy: cashierId,
+        appliedByName: 'Order Cashier',
+      });
+
+      expect((await markOrderPaid({ orderId: cashOrder.orderId!, method: 'cash' })).success).toBe(
+        'Payment recorded. Manually marked as paid.',
+      );
+      expect((await markOrderPaid({ orderId: gcashOrder.orderId!, method: 'gcash' })).success).toBe(
+        'Payment recorded. Manually marked as paid.',
+      );
+
+      for (const [orderId, method] of [
+        [cashOrder.orderId!, 'cash'],
+        [gcashOrder.orderId!, 'gcash'],
+      ] as const) {
+        const detail = await getOrderDetail(orderId);
+        expect(detail!.fulfillmentStatus).toBe('paid');
+        expect(detail!.moneyState).toBe('paid');
+        expect(detail!.payableCentavos).toBe(5600);
+        expect(detail!.payment).toMatchObject({
+          method,
+          amountCentavos: 5600,
+          status: 'manual_paid',
+          markedBy: cashierId,
+          markedByName: 'Order Cashier',
+        });
+        expect(detail!.payment!.markedAt).toBeInstanceOf(Date);
+      }
+    } finally {
+      await db.update(priceRules).set({ priceCentavos: 3000 }).where(eq(priceRules.id, tempPriceMedioId));
+    }
+  });
+
+  it('IP4-02: discount with/without ID fields is atomic, audited without ID data, single-use, and role-limited', async () => {
+    asActor(cashierId);
+    const placed = await createOrder(orderPayload({ items: [await tempItem()] }));
+    const orderId = placed.orderId!;
+
+    const applied = await applyDiscount({ orderId, idType: 'senior', idNumber: '  TEST-ID-12345  ' });
+    expect(applied.success).toBe('Senior/PWD discount applied.');
+    const [discountRow] = await db.select().from(discounts).where(eq(discounts.orderId, orderId));
+    expect(discountRow).toMatchObject({
+      orderId,
+      type: 'senior_pwd',
+      rateBps: 2000,
+      amountCentavos: 600,
+      idType: 'senior',
+      idNumber: 'TEST-ID-12345',
+      appliedBy: cashierId,
+    });
+    const [updatedOrder] = await db.select().from(orders).where(eq(orders.id, orderId));
+    expect(updatedOrder).toMatchObject({
+      subtotalCentavos: 3000,
+      discountCentavos: 600,
+      exactTotalCentavos: 2400,
+      payableCentavos: 2400,
+      roundingAdjustmentCentavos: 0,
+    });
+
+    const discountAudits = (await auditRowsForOrder(orderId)).filter(
+      (row) => row.action === 'order.discount_applied',
+    );
+    expect(discountAudits).toHaveLength(1);
+    expect(discountAudits[0].actorId).toBe(cashierId);
+    expect(discountAudits[0].beforeData).toMatchObject({
+      subtotal_centavos: 3000,
+      discount_centavos: 0,
+      exact_total_centavos: 3000,
+      payable_centavos: 3000,
+    });
+    expect(discountAudits[0].afterData).toMatchObject({
+      discount_type: 'senior_pwd',
+      rate_bps: 2000,
+      discount_centavos: 600,
+      exact_total_centavos: 2400,
+      payable_centavos: 2400,
+      rounding_adjustment_centavos: 0,
+      applied_by: cashierId,
+    });
+    const auditText = JSON.stringify(discountAudits[0]);
+    expect(auditText).not.toContain('TEST-ID-12345');
+    expect(auditText).not.toContain('id_number');
+    expect(auditText).not.toContain('id_type');
+
+    // No stacking: a second discount is rejected without new rows.
+    asActor(managerId);
+    const second = await applyDiscount({ orderId });
+    expect(second.error).toBe('This order already has a Senior/PWD discount.');
+    asActor(cashierId);
+    expect(await db.select().from(discounts).where(eq(discounts.orderId, orderId))).toHaveLength(1);
+    expect(
+      (await auditRowsForOrder(orderId)).filter((row) => row.action === 'order.discount_applied'),
+    ).toHaveLength(1);
+
+    // Optional ID fields can be blank; Manager can apply the discount.
+    const managerOrder = await createOrder(orderPayload({ items: [await tempItem()] }));
+    asActor(managerId);
+    const blank = await applyDiscount({ orderId: managerOrder.orderId!, idType: '', idNumber: '   ' });
+    expect(blank.success).toBe('Senior/PWD discount applied.');
+    const [blankDiscount] = await db
+      .select()
+      .from(discounts)
+      .where(eq(discounts.orderId, managerOrder.orderId!));
+    expect(blankDiscount.idType).toBeNull();
+    expect(blankDiscount.idNumber).toBeNull();
+    expect(blankDiscount.appliedBy).toBe(managerId);
+
+    // Owner can apply the discount too (with a PWD ID type).
+    const ownerOrder = await createOrder(orderPayload({ items: [await tempItem()] }));
+    asActor(ownerId);
+    const ownerApplied = await applyDiscount({
+      orderId: ownerOrder.orderId!,
+      idType: 'pwd',
+      idNumber: 'OWNER-TEST-ID',
+    });
+    expect(ownerApplied.success).toBe('Senior/PWD discount applied.');
+    const [ownerDiscount] = await db
+      .select()
+      .from(discounts)
+      .where(eq(discounts.orderId, ownerOrder.orderId!));
+    expect(ownerDiscount.idType).toBe('pwd');
+    expect(ownerDiscount.appliedBy).toBe(ownerId);
+
+    // Forced audit failure rolls back the discount row + totals; the same request succeeds on retry.
+    const rollbackOrder = await createOrder(orderPayload({ items: [await tempItem()] }));
+    asActor(cashierId);
+    auditControl.failNext = true;
+    const failed = await applyDiscount({
+      orderId: rollbackOrder.orderId!,
+      idNumber: 'SHOULD-NOT-STORE',
+    });
+    expect(failed.error).toBe('Could not apply the discount. Try again.');
+    expect(
+      await db.select().from(discounts).where(eq(discounts.orderId, rollbackOrder.orderId!)),
+    ).toHaveLength(0);
+    const [stillUnchanged] = await db
+      .select()
+      .from(orders)
+      .where(eq(orders.id, rollbackOrder.orderId!));
+    expect(stillUnchanged.discountCentavos).toBe(0);
+    expect(stillUnchanged.exactTotalCentavos).toBe(3000);
+    expect(stillUnchanged.payableCentavos).toBe(3000);
+    expect(
+      (await auditRowsForOrder(rollbackOrder.orderId!)).filter(
+        (row) => row.action === 'order.discount_applied',
+      ),
+    ).toHaveLength(0);
+    const retried = await applyDiscount({ orderId: rollbackOrder.orderId! });
+    expect(retried.success).toBe('Senior/PWD discount applied.');
+
+    // Discount is rejected once paid or cancelled.
+    await markOrderPaid({ orderId: managerOrder.orderId!, method: 'cash' });
+    const paidWithoutDiscount = await createOrder(orderPayload({ items: [await tempItem()] }));
+    await markOrderPaid({ orderId: paidWithoutDiscount.orderId!, method: 'cash' });
+    const afterPaid = await applyDiscount({ orderId: paidWithoutDiscount.orderId! });
+    expect(afterPaid.error).toBe('Only unpaid Placed orders can get a Senior/PWD discount.');
+    const cancelledOrder = await createOrder(orderPayload({ items: [await tempItem()] }));
+    await cancelOrder({}, form({ orderId: cancelledOrder.orderId! }));
+    const afterCancel = await applyDiscount({ orderId: cancelledOrder.orderId! });
+    expect(afterCancel.error).toBe('Only unpaid Placed orders can get a Senior/PWD discount.');
+
+    const missing = await applyDiscount({ orderId: randomUUID() });
+    expect(missing.error).toBe('Order not found.');
+
+    // Role checks on direct calls.
+    asActor(baristaId);
+    await expect(applyDiscount({ orderId: managerOrder.orderId! })).rejects.toMatchObject({
+      digest: expect.stringContaining('/home?denied=1'),
+    });
+    asActor(null);
+    await expect(applyDiscount({ orderId: managerOrder.orderId! })).rejects.toMatchObject({
+      digest: expect.stringContaining('/sign-in'),
+    });
+    asActor(null);
+  });
+
+  it('IP4-03/04/05: marking paid is atomic, single-use, manual wording, and rejects invalid states', async () => {
+    asActor(cashierId);
+    const rollbackOrder = await createOrder(
+      orderPayload({ items: [await tempItem({ extraAddonIds: [tempPaidAddonId] })] }),
+    );
+    auditControl.failNext = true;
+    const failed = await markOrderPaid({ orderId: rollbackOrder.orderId!, method: 'gcash' });
+    expect(failed.error).toBe('Could not mark the order as paid. Try again.');
+    expect(
+      await db.select().from(payments).where(eq(payments.orderId, rollbackOrder.orderId!)),
+    ).toHaveLength(0);
+    const [stillPlaced] = await db
+      .select()
+      .from(orders)
+      .where(eq(orders.id, rollbackOrder.orderId!));
+    expect(stillPlaced.fulfillmentStatus).toBe('placed');
+    expect(
+      (await auditRowsForOrder(rollbackOrder.orderId!)).filter(
+        (row) => row.action === 'order.payment_marked',
+      ),
+    ).toHaveLength(0);
+
+    // Retry succeeds and writes payment, status, and audit once.
+    const paid = await markOrderPaid({ orderId: rollbackOrder.orderId!, method: 'gcash' });
+    expect(paid.success).toBe('Payment recorded. Manually marked as paid.');
+    const paymentRows = await db
+      .select()
+      .from(payments)
+      .where(eq(payments.orderId, rollbackOrder.orderId!));
+    expect(paymentRows).toHaveLength(1);
+    expect(paymentRows[0]).toMatchObject({
+      orderId: rollbackOrder.orderId,
+      method: 'gcash',
+      amountCentavos: 3500,
+      status: 'manual_paid',
+      markedBy: cashierId,
+    });
+    expect(paymentRows[0].markedAt).toBeInstanceOf(Date);
+    const [paidOrder] = await db.select().from(orders).where(eq(orders.id, rollbackOrder.orderId!));
+    expect(paidOrder.fulfillmentStatus).toBe('paid');
+    const paymentAudits = (await auditRowsForOrder(rollbackOrder.orderId!)).filter(
+      (row) => row.action === 'order.payment_marked',
+    );
+    expect(paymentAudits).toHaveLength(1);
+    expect(paymentAudits[0].actorId).toBe(cashierId);
+    expect(paymentAudits[0].beforeData).toMatchObject({ fulfillment_status: 'placed' });
+    expect(paymentAudits[0].afterData).toMatchObject({
+      fulfillment_status: 'paid',
+      method: 'gcash',
+      amount_centavos: 3500,
+      status: 'manual_paid',
+      marked_by: cashierId,
+    });
+    expect(JSON.stringify(paymentAudits[0])).not.toMatch(/verified/i);
+    expect(paid.success).not.toMatch(/verified/i);
+
+    // Duplicate payment (same or different device/role) is rejected with no second row.
+    const duplicate = await markOrderPaid({ orderId: rollbackOrder.orderId!, method: 'cash' });
+    expect(duplicate.error).toBe('This order is already marked as paid.');
+    asActor(managerId);
+    const managerDuplicate = await markOrderPaid({
+      orderId: rollbackOrder.orderId!,
+      method: 'gcash',
+    });
+    expect(managerDuplicate.error).toBe('This order is already marked as paid.');
+    expect(
+      await db.select().from(payments).where(eq(payments.orderId, rollbackOrder.orderId!)),
+    ).toHaveLength(1);
+
+    // Manager and Owner can mark paid too.
+    const managerOrder = await createOrder(orderPayload({ items: [await tempItem()] }));
+    const managerPaid = await markOrderPaid({ orderId: managerOrder.orderId!, method: 'cash' });
+    expect(managerPaid.success).toBe('Payment recorded. Manually marked as paid.');
+    asActor(ownerId);
+    const ownerOrder = await createOrder(orderPayload({ items: [await tempItem()] }));
+    const ownerPaid = await markOrderPaid({ orderId: ownerOrder.orderId!, method: 'cash' });
+    expect(ownerPaid.success).toBe('Payment recorded. Manually marked as paid.');
+
+    // Cancelled orders cannot be marked paid.
+    asActor(cashierId);
+    const cancelled = await createOrder(orderPayload({ items: [await tempItem()] }));
+    await cancelOrder({}, form({ orderId: cancelled.orderId! }));
+    const cancelledPaid = await markOrderPaid({ orderId: cancelled.orderId!, method: 'cash' });
+    expect(cancelledPaid.error).toBe('Cancelled orders cannot be marked as paid.');
+    expect(
+      await db.select().from(payments).where(eq(payments.orderId, cancelled.orderId!)),
+    ).toHaveLength(0);
+
+    // Non-placed unpaid statuses are rejected.
+    const preparing = await createOrder(orderPayload({ items: [await tempItem()] }));
+    await db
+      .update(orders)
+      .set({ fulfillmentStatus: 'preparing' })
+      .where(eq(orders.id, preparing.orderId!));
+    const skipped = await markOrderPaid({ orderId: preparing.orderId!, method: 'cash' });
+    expect(skipped.error).toBe('Only unpaid Placed orders can be marked as paid.');
+    expect(
+      await db.select().from(payments).where(eq(payments.orderId, preparing.orderId!)),
+    ).toHaveLength(0);
+
+    // Client-supplied amount is rejected; the server always uses orders.payable_centavos.
+    const fresh = await createOrder(orderPayload({ items: [await tempItem()] }));
+    const mismatched = await markOrderPaid({
+      orderId: fresh.orderId!,
+      method: 'cash',
+      amountCentavos: 1,
+    } as never);
+    expect(mismatched.error).toBeTruthy();
+    expect(
+      await db.select().from(payments).where(eq(payments.orderId, fresh.orderId!)),
+    ).toHaveLength(0);
+    const missing = await markOrderPaid({ orderId: randomUUID(), method: 'cash' });
+    expect(missing.error).toBe('Order not found.');
+
+    // Cancelling is blocked once a payment exists, including a synthetic placed + payment row.
+    const paidThenCancel = await cancelOrder({}, form({ orderId: rollbackOrder.orderId! }));
+    expect(paidThenCancel.error).toBe('Only unpaid Placed orders can be cancelled.');
+    const [stillPaid] = await db
+      .select()
+      .from(orders)
+      .where(eq(orders.id, rollbackOrder.orderId!));
+    expect(stillPaid.fulfillmentStatus).toBe('paid');
+
+    await db.insert(payments).values({
+      orderId: fresh.orderId!,
+      method: 'cash',
+      amountCentavos: 3000,
+      status: 'manual_paid',
+      markedBy: cashierId,
+    });
+    const placedWithPayment = await cancelOrder({}, form({ orderId: fresh.orderId! }));
+    expect(placedWithPayment.error).toBe('Only unpaid Placed orders can be cancelled.');
+    const [stillPlacedOrder] = await db
+      .select()
+      .from(orders)
+      .where(eq(orders.id, fresh.orderId!));
+    expect(stillPlacedOrder.fulfillmentStatus).toBe('placed');
+
+    // Role checks on direct calls.
+    asActor(baristaId);
+    await expect(markOrderPaid({ orderId: fresh.orderId!, method: 'cash' })).rejects.toMatchObject({
+      digest: expect.stringContaining('/home?denied=1'),
+    });
+    asActor(null);
+    await expect(markOrderPaid({ orderId: fresh.orderId!, method: 'cash' })).rejects.toMatchObject({
+      digest: expect.stringContaining('/sign-in'),
+    });
     asActor(null);
   });
 });

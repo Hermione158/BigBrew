@@ -20,14 +20,21 @@ export type OrderTotals = {
   roundingAdjustmentCentavos: number;
 };
 
+export const SENIOR_PWD_RATE_BPS = 2000;
+
 function assertNonNegativeInt(value: number, label: string) {
   if (!Number.isSafeInteger(value) || value < 0) {
     throw new Error(`${label} must be a non-negative integer.`);
   }
 }
 
+// 20% in integer centavos; any fractional centavo of the discount is dropped.
+export function calculateSeniorPwdDiscount(subtotalCentavos: number): number {
+  assertNonNegativeInt(subtotalCentavos, 'subtotalCentavos');
+  return Math.floor((subtotalCentavos * SENIOR_PWD_RATE_BPS) / 10000);
+}
+
 // Integer-centavo math only. Discount applies first, then the final total is truncated to whole pesos.
-// Slice 4 passes the 20% Senior/PWD discount here; Slice 3 always uses discount 0.
 export function calculateOrderTotals(
   lineInputs: readonly PricingLineInput[],
   discountCentavos = 0,

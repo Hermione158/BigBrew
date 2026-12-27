@@ -1,6 +1,6 @@
 'use server';
 
-import { eq, inArray } from 'drizzle-orm';
+import { and, eq, inArray } from 'drizzle-orm';
 import { revalidatePath } from 'next/cache';
 import { writeAudit } from '@/db/audit';
 import { getDb } from '@/db/client';
@@ -8,23 +8,37 @@ import { isUniqueViolation } from '@/db/errors';
 import {
   addOns,
   categories,
+  discounts,
   includedAddOns,
   itemAddOns,
   orderItems,
   orders,
+  payments,
   priceRules,
   products,
 } from '@/db/schema';
 import { requirePermission } from '@/lib/auth/current-user';
-import { calculateOrderTotals } from '@/lib/ordering/pricing';
+import {
+  calculateOrderTotals,
+  calculateSeniorPwdDiscount,
+  SENIOR_PWD_RATE_BPS,
+} from '@/lib/ordering/pricing';
 import {
   FRUIT_TEA_CATEGORY_NAME,
   MAX_CENTAVOS,
+  type ApplyDiscountInput,
   type CreateOrderInput,
   type FruitTeaBase,
+  type MarkOrderPaidInput,
   type SugarPercent,
 } from '@/lib/ordering/shared';
-import { cancelOrderSchema, createOrderSchema, firstIssue } from '@/lib/validation';
+import {
+  applyDiscountSchema,
+  cancelOrderSchema,
+  createOrderSchema,
+  firstIssue,
+  markOrderPaidSchema,
+} from '@/lib/validation';
 
 export type OrderActionState = { error?: string; success?: string; orderId?: string };
 
@@ -279,8 +293,12 @@ export async function cancelOrder(
         .for('update')
         .limit(1);
       if (!before) return { error: 'Order not found.' };
-      // shortcut: only 'placed' orders have no payment yet; when payments arrive in Slice 4, also require no payment row.
-      if (before.fulfillmentStatus !== 'placed') {
+      const [payment] = await tx
+        .select({ id: payments.id })
+        .from(payments)
+        .where(eq(payments.orderId, before.id))
+        .limit(1);
+      if (before.fulfillmentStatus !== 'placed' || payment) {
         return { error: 'Only unpaid Placed orders can be cancelled.' };
       }
       await tx
@@ -305,5 +323,182 @@ export async function cancelOrder(
     revalidatePath(`/orders/${parsed.data.orderId}`);
     revalidatePath('/orders/new');
   }
+  return result;
+}
+
+export async function applyDiscount(input: ApplyDiscountInput): Promise<OrderActionState> {
+  const actor = await requirePermission('apply_discount');
+  const parsed = applyDiscountSchema.safeParse(input);
+  if (!parsed.success) return { error: firstIssue(parsed.error) };
+  const data = parsed.data;
+
+  let result: OrderActionState;
+  try {
+    result = await getDb().transaction(async (tx): Promise<OrderActionState> => {
+      const [order] = await tx
+        .select()
+        .from(orders)
+        .where(eq(orders.id, data.orderId))
+        .for('update')
+        .limit(1);
+      if (!order) return { error: 'Order not found.' };
+
+      const [existingDiscount] = await tx
+        .select({ id: discounts.id })
+        .from(discounts)
+        .where(eq(discounts.orderId, order.id))
+        .limit(1);
+      if (existingDiscount) return { error: 'This order already has a Senior/PWD discount.' };
+
+      const [existingPayment] = await tx
+        .select({ id: payments.id })
+        .from(payments)
+        .where(eq(payments.orderId, order.id))
+        .limit(1);
+      if (existingPayment || order.fulfillmentStatus !== 'placed') {
+        return { error: 'Only unpaid Placed orders can get a Senior/PWD discount.' };
+      }
+
+      const itemRows = await tx
+        .select({ unitPriceCentavos: orderItems.unitPriceCentavos, quantity: orderItems.quantity })
+        .from(orderItems)
+        .where(eq(orderItems.orderId, order.id));
+      const totals = calculateOrderTotals(
+        itemRows.map((row) => ({
+          basePriceCentavos: row.unitPriceCentavos,
+          extraAddonPricesCentavos: [],
+          quantity: row.quantity,
+        })),
+        calculateSeniorPwdDiscount(order.subtotalCentavos),
+      );
+      if (totals.subtotalCentavos !== order.subtotalCentavos) {
+        return { error: 'Order totals are out of date. Refresh and try again.' };
+      }
+
+      await tx.insert(discounts).values({
+        orderId: order.id,
+        type: 'senior_pwd',
+        rateBps: SENIOR_PWD_RATE_BPS,
+        amountCentavos: totals.discountCentavos,
+        idType: data.idType,
+        idNumber: data.idNumber,
+        appliedBy: actor.id,
+      });
+      const [updated] = await tx
+        .update(orders)
+        .set({
+          discountCentavos: totals.discountCentavos,
+          exactTotalCentavos: totals.exactTotalCentavos,
+          payableCentavos: totals.payableCentavos,
+          roundingAdjustmentCentavos: totals.roundingAdjustmentCentavos,
+          updatedAt: new Date(),
+        })
+        .where(and(eq(orders.id, order.id), eq(orders.fulfillmentStatus, 'placed')))
+        .returning({ id: orders.id });
+      if (!updated) throw new Error('Order changed during discount.');
+
+      // Never copy the optional Senior/PWD ID type or number into the audit payload.
+      await writeAudit(tx, {
+        actorId: actor.id,
+        action: 'order.discount_applied',
+        entityType: 'orders',
+        entityId: order.id,
+        beforeData: {
+          subtotal_centavos: order.subtotalCentavos,
+          discount_centavos: order.discountCentavos,
+          exact_total_centavos: order.exactTotalCentavos,
+          payable_centavos: order.payableCentavos,
+          rounding_adjustment_centavos: order.roundingAdjustmentCentavos,
+        },
+        afterData: {
+          discount_type: 'senior_pwd',
+          rate_bps: SENIOR_PWD_RATE_BPS,
+          discount_centavos: totals.discountCentavos,
+          exact_total_centavos: totals.exactTotalCentavos,
+          payable_centavos: totals.payableCentavos,
+          rounding_adjustment_centavos: totals.roundingAdjustmentCentavos,
+          applied_by: actor.id,
+        },
+      });
+      return { success: 'Senior/PWD discount applied.' };
+    });
+  } catch (error) {
+    result = isUniqueViolation(error)
+      ? { error: 'This order already has a Senior/PWD discount.' }
+      : { error: 'Could not apply the discount. Try again.' };
+  }
+
+  if (result.success) revalidatePath(`/orders/${data.orderId}`);
+  return result;
+}
+
+export async function markOrderPaid(input: MarkOrderPaidInput): Promise<OrderActionState> {
+  const actor = await requirePermission('mark_payment');
+  const parsed = markOrderPaidSchema.safeParse(input);
+  if (!parsed.success) return { error: firstIssue(parsed.error) };
+  const data = parsed.data;
+
+  let result: OrderActionState;
+  try {
+    result = await getDb().transaction(async (tx): Promise<OrderActionState> => {
+      const [order] = await tx
+        .select()
+        .from(orders)
+        .where(eq(orders.id, data.orderId))
+        .for('update')
+        .limit(1);
+      if (!order) return { error: 'Order not found.' };
+
+      const [existingPayment] = await tx
+        .select({ id: payments.id })
+        .from(payments)
+        .where(eq(payments.orderId, order.id))
+        .limit(1);
+      if (existingPayment) return { error: 'This order is already marked as paid.' };
+      if (order.fulfillmentStatus === 'cancelled') {
+        return { error: 'Cancelled orders cannot be marked as paid.' };
+      }
+      if (order.fulfillmentStatus !== 'placed') {
+        return { error: 'Only unpaid Placed orders can be marked as paid.' };
+      }
+
+      await tx.insert(payments).values({
+        orderId: order.id,
+        method: data.method,
+        amountCentavos: order.payableCentavos,
+        status: 'manual_paid',
+        markedBy: actor.id,
+      });
+      const [updated] = await tx
+        .update(orders)
+        .set({ fulfillmentStatus: 'paid', updatedAt: new Date() })
+        .where(and(eq(orders.id, order.id), eq(orders.fulfillmentStatus, 'placed')))
+        .returning({ id: orders.id });
+      if (!updated) throw new Error('Order changed during payment.');
+
+      await writeAudit(tx, {
+        actorId: actor.id,
+        action: 'order.payment_marked',
+        entityType: 'orders',
+        entityId: order.id,
+        beforeData: { fulfillment_status: 'placed', money_state: 'unpaid' },
+        afterData: {
+          fulfillment_status: 'paid',
+          money_state: 'paid',
+          method: data.method,
+          amount_centavos: order.payableCentavos,
+          status: 'manual_paid',
+          marked_by: actor.id,
+        },
+      });
+      return { success: 'Payment recorded. Manually marked as paid.' };
+    });
+  } catch (error) {
+    result = isUniqueViolation(error)
+      ? { error: 'This order is already marked as paid.' }
+      : { error: 'Could not mark the order as paid. Try again.' };
+  }
+
+  if (result.success) revalidatePath(`/orders/${data.orderId}`);
   return result;
 }

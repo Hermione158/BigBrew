@@ -2,10 +2,43 @@ import { notFound } from 'next/navigation';
 import { requirePermission } from '@/lib/auth/current-user';
 import { formatPesos, SIZE_LABELS, SUBGROUP_LABELS } from '@/lib/menu/shared';
 import { getOrderDetail } from '@/lib/ordering/orders';
-import { FRUIT_TEA_BASE_LABELS, ORDER_STATUS_LABELS } from '@/lib/ordering/shared';
+import {
+  DISCOUNT_ID_TYPE_LABELS,
+  FRUIT_TEA_BASE_LABELS,
+  MONEY_STATE_LABELS,
+  ORDER_STATUS_LABELS,
+  PAYMENT_METHOD_LABELS,
+  type OrderDetailDiscount,
+} from '@/lib/ordering/shared';
 import { CancelOrderButton } from './cancel-order-button';
+import { DiscountAction, MarkPaidActions } from './order-payment-actions';
 
 const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+function formatDateTime(date: Date) {
+  return new Intl.DateTimeFormat('en-PH', {
+    timeZone: 'Asia/Manila',
+    dateStyle: 'medium',
+    timeStyle: 'short',
+  }).format(date);
+}
+
+function DiscountInfo({ discount }: { discount: OrderDetailDiscount }) {
+  return (
+    <>
+      <p className="text-sm">
+        Applied by {discount.appliedByName} · {formatDateTime(discount.appliedAt)}
+      </p>
+      {discount.idType || discount.idNumber ? (
+        <p className="text-sm text-stone-600">
+          ID
+          {discount.idType ? `: ${DISCOUNT_ID_TYPE_LABELS[discount.idType]}` : ''}
+          {discount.idNumber ? ` · ${discount.idNumber}` : ''}
+        </p>
+      ) : null}
+    </>
+  );
+}
 
 export default async function OrderDetailPage({ params }: { params: Promise<{ id: string }> }) {
   await requirePermission('take_order');
@@ -14,22 +47,18 @@ export default async function OrderDetailPage({ params }: { params: Promise<{ id
   const order = await getOrderDetail(id);
   if (!order) notFound();
 
-  const createdAt = new Intl.DateTimeFormat('en-PH', {
-    timeZone: 'Asia/Manila',
-    dateStyle: 'medium',
-    timeStyle: 'short',
-  }).format(order.createdAt);
-  // shortcut: no payments table until Slice 4; the money/refund state is Unpaid for every Slice 3 order.
-  const moneyState = 'Unpaid';
+  const statusLine =
+    order.fulfillmentStatus === 'paid' && order.payment
+      ? `${ORDER_STATUS_LABELS.paid} · manually marked as paid by ${order.payment.markedByName}`
+      : `${ORDER_STATUS_LABELS[order.fulfillmentStatus]} · ${MONEY_STATE_LABELS[order.moneyState]}`;
+  const canTakeAction = order.fulfillmentStatus === 'placed' && !order.payment;
 
   return (
     <section className="space-y-5">
       <div>
         <h1 className="text-xl font-bold">{order.customerFirstName}</h1>
-        <p className="mt-1 text-sm font-medium">
-          {ORDER_STATUS_LABELS[order.fulfillmentStatus]} · {moneyState}
-        </p>
-        <p className="mt-1 text-xs text-stone-600">{createdAt}</p>
+        <p className="mt-1 text-sm font-medium">{statusLine}</p>
+        <p className="mt-1 text-xs text-stone-600">{formatDateTime(order.createdAt)}</p>
       </div>
 
       <section aria-labelledby="order-items-heading" className="space-y-3">
@@ -76,12 +105,16 @@ export default async function OrderDetailPage({ params }: { params: Promise<{ id
           <dt>Subtotal</dt>
           <dd>{formatPesos(order.subtotalCentavos)}</dd>
         </div>
-        {order.discountCentavos > 0 ? (
+        {order.discount ? (
           <div className="flex justify-between">
-            <dt>Discount</dt>
+            <dt>Senior/PWD 20%</dt>
             <dd>−{formatPesos(order.discountCentavos)}</dd>
           </div>
         ) : null}
+        <div className="flex justify-between">
+          <dt>Exact total</dt>
+          <dd>{formatPesos(order.exactTotalCentavos)}</dd>
+        </div>
         {order.roundingAdjustmentCentavos > 0 ? (
           <div className="flex justify-between">
             <dt>Truncation adjustment</dt>
@@ -94,7 +127,59 @@ export default async function OrderDetailPage({ params }: { params: Promise<{ id
         </div>
       </dl>
 
-      {order.fulfillmentStatus === 'placed' ? (
+      {canTakeAction ? (
+        <section aria-labelledby="discount-heading" className="space-y-2">
+          <h2 id="discount-heading" className="text-base font-bold">
+            Senior/PWD discount
+          </h2>
+          {order.discount ? (
+            <>
+              <DiscountInfo discount={order.discount} />
+              <button
+                type="button"
+                disabled
+                className="min-h-11 rounded-lg border border-stone-300 px-4 text-sm font-medium text-stone-500"
+              >
+                Discount applied
+              </button>
+            </>
+          ) : (
+            <DiscountAction orderId={order.id} />
+          )}
+        </section>
+      ) : order.discount ? (
+        <section aria-labelledby="discount-heading" className="space-y-1">
+          <h2 id="discount-heading" className="text-base font-bold">
+            Senior/PWD discount
+          </h2>
+          <DiscountInfo discount={order.discount} />
+        </section>
+      ) : null}
+
+      {canTakeAction ? (
+        <MarkPaidActions orderId={order.id} payableCentavos={order.payableCentavos} />
+      ) : null}
+
+      {order.payment ? (
+        <section
+          aria-labelledby="payment-heading"
+          className="space-y-1 rounded-xl border border-stone-200 bg-white p-4"
+        >
+          <h2 id="payment-heading" className="text-base font-bold">
+            Payment
+          </h2>
+          <p className="text-sm font-medium">
+            {PAYMENT_METHOD_LABELS[order.payment.method]} {formatPesos(order.payment.amountCentavos)}
+          </p>
+          <p className="text-sm text-stone-600">
+            Manually marked as paid by {order.payment.markedByName} ·{' '}
+            {formatDateTime(order.payment.markedAt)}
+          </p>
+          <p className="text-sm text-stone-600">Order sent to barista queue.</p>
+        </section>
+      ) : null}
+
+      {canTakeAction ? (
         <section aria-labelledby="cancel-order-heading" className="space-y-2">
           <h2 id="cancel-order-heading" className="text-base font-bold">
             Cancel order

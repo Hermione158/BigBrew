@@ -1,12 +1,24 @@
 import { asc, eq, inArray } from 'drizzle-orm';
 import { getDb } from '@/db/client';
-import { addOns, categories, itemAddOns, orderItems, orders, products } from '@/db/schema';
+import {
+  addOns,
+  categories,
+  discounts,
+  itemAddOns,
+  orderItems,
+  orders,
+  payments,
+  products,
+  users,
+} from '@/db/schema';
 import type { ProductSubGroup } from '@/lib/menu/shared';
 import type {
+  DiscountIdType,
   FruitTeaBase,
   OrderDetail,
   OrderDetailItemAddOn,
   OrderStatus,
+  PaymentMethod,
   SugarPercent,
 } from './shared';
 
@@ -71,6 +83,36 @@ export async function getOrderDetail(orderId: string): Promise<OrderDetail | nul
     addOnsByItem.set(row.orderItemId, list);
   }
 
+  const [paymentRow] = await db
+    .select({
+      method: payments.method,
+      amountCentavos: payments.amountCentavos,
+      status: payments.status,
+      markedBy: payments.markedBy,
+      markedByName: users.name,
+      markedAt: payments.markedAt,
+    })
+    .from(payments)
+    .innerJoin(users, eq(payments.markedBy, users.id))
+    .where(eq(payments.orderId, orderId))
+    .limit(1);
+
+  const [discountRow] = await db
+    .select({
+      type: discounts.type,
+      rateBps: discounts.rateBps,
+      amountCentavos: discounts.amountCentavos,
+      idType: discounts.idType,
+      idNumber: discounts.idNumber,
+      appliedBy: discounts.appliedBy,
+      appliedByName: users.name,
+      appliedAt: discounts.appliedAt,
+    })
+    .from(discounts)
+    .innerJoin(users, eq(discounts.appliedBy, users.id))
+    .where(eq(discounts.orderId, orderId))
+    .limit(1);
+
   return {
     id: order.id,
     customerFirstName: order.customerFirstName,
@@ -82,6 +124,29 @@ export async function getOrderDetail(orderId: string): Promise<OrderDetail | nul
     exactTotalCentavos: order.exactTotalCentavos,
     payableCentavos: order.payableCentavos,
     roundingAdjustmentCentavos: order.roundingAdjustmentCentavos,
+    moneyState: paymentRow ? 'paid' : 'unpaid',
+    discount: discountRow
+      ? {
+          type: discountRow.type as 'senior_pwd',
+          rateBps: discountRow.rateBps as 2000,
+          amountCentavos: discountRow.amountCentavos,
+          idType: discountRow.idType as DiscountIdType | null,
+          idNumber: discountRow.idNumber,
+          appliedBy: discountRow.appliedBy,
+          appliedByName: discountRow.appliedByName,
+          appliedAt: discountRow.appliedAt,
+        }
+      : null,
+    payment: paymentRow
+      ? {
+          method: paymentRow.method as PaymentMethod,
+          amountCentavos: paymentRow.amountCentavos,
+          status: paymentRow.status as 'manual_paid',
+          markedBy: paymentRow.markedBy,
+          markedByName: paymentRow.markedByName,
+          markedAt: paymentRow.markedAt,
+        }
+      : null,
     items: itemRows.map((row) => ({
       ...row,
       subGroup: row.subGroup as ProductSubGroup | null,
