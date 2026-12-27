@@ -12,14 +12,18 @@ import {
   users,
 } from '@/db/schema';
 import type { ProductSubGroup } from '@/lib/menu/shared';
-import type {
-  DiscountIdType,
-  FruitTeaBase,
-  OrderDetail,
-  OrderDetailItemAddOn,
-  OrderStatus,
-  PaymentMethod,
-  SugarPercent,
+import {
+  QUEUE_STATUSES,
+  type DiscountIdType,
+  type FruitTeaBase,
+  type OrderDetail,
+  type OrderDetailItemAddOn,
+  type OrderStatus,
+  type PaymentMethod,
+  type QueueOrder,
+  type QueueOrderAddOn,
+  type QueueStatus,
+  type SugarPercent,
 } from './shared';
 
 // Callers must require the take_order permission before using this read model (Barista has no price access).
@@ -156,4 +160,98 @@ export async function getOrderDetail(orderId: string): Promise<OrderDetail | nul
       addOns: addOnsByItem.get(row.id) ?? [],
     })),
   };
+}
+
+// Callers must require view_queue. The projection never selects prices, totals, discounts, or payments.
+// shortcut: fully refunded orders are excluded once Slice 6 adds refunds.
+export async function getQueueOrders(): Promise<QueueOrder[]> {
+  const db = getDb();
+  const orderRows = await db
+    .select({
+      id: orders.id,
+      customerFirstName: orders.customerFirstName,
+      fulfillmentStatus: orders.fulfillmentStatus,
+      createdAt: orders.createdAt,
+    })
+    .from(orders)
+    .where(inArray(orders.fulfillmentStatus, [...QUEUE_STATUSES]))
+    .orderBy(asc(orders.createdAt), asc(orders.id));
+  if (orderRows.length === 0) return [];
+
+  const orderIds = orderRows.map((row) => row.id);
+  const itemRows = await db
+    .select({
+      id: orderItems.id,
+      orderId: orderItems.orderId,
+      productName: products.name,
+      categoryName: categories.name,
+      size: orderItems.size,
+      sugarPercent: orderItems.sugarPercent,
+      fruitTeaBase: orderItems.fruitTeaBase,
+      note: orderItems.note,
+      quantity: orderItems.quantity,
+    })
+    .from(orderItems)
+    .innerJoin(products, eq(orderItems.productId, products.id))
+    .innerJoin(categories, eq(orderItems.categoryId, categories.id))
+    .where(inArray(orderItems.orderId, orderIds))
+    .orderBy(asc(orderItems.createdAt), asc(orderItems.id));
+
+  const addonRows =
+    itemRows.length > 0
+      ? await db
+          .select({
+            orderItemId: itemAddOns.orderItemId,
+            addonId: itemAddOns.addonId,
+            name: addOns.name,
+            isIncluded: itemAddOns.isIncluded,
+          })
+          .from(itemAddOns)
+          .innerJoin(addOns, eq(itemAddOns.addonId, addOns.id))
+          .where(
+            inArray(
+              itemAddOns.orderItemId,
+              itemRows.map((row) => row.id),
+            ),
+          )
+      : [];
+
+  const addOnsByItem = new Map<string, QueueOrderAddOn[]>();
+  for (const row of addonRows) {
+    const list = addOnsByItem.get(row.orderItemId) ?? [];
+    list.push({ addonId: row.addonId, name: row.name, isIncluded: row.isIncluded });
+    addOnsByItem.set(row.orderItemId, list);
+  }
+
+  const itemsByOrder = new Map<string, QueueOrder['items']>();
+  for (const row of itemRows) {
+    const list = itemsByOrder.get(row.orderId) ?? [];
+    list.push({
+      id: row.id,
+      productName: row.productName,
+      categoryName: row.categoryName,
+      size: row.size as 'medio' | 'grande',
+      sugarPercent: row.sugarPercent as SugarPercent,
+      fruitTeaBase: row.fruitTeaBase as FruitTeaBase | null,
+      note: row.note,
+      quantity: row.quantity,
+      addOns: addOnsByItem.get(row.id) ?? [],
+    });
+    itemsByOrder.set(row.orderId, list);
+  }
+
+  const statusRank = new Map(QUEUE_STATUSES.map((status, index) => [status, index]));
+  return orderRows
+    .map((row) => ({
+      id: row.id,
+      customerFirstName: row.customerFirstName,
+      fulfillmentStatus: row.fulfillmentStatus as QueueStatus,
+      createdAt: row.createdAt,
+      items: itemsByOrder.get(row.id) ?? [],
+    }))
+    .sort(
+      (a, b) =>
+        statusRank.get(a.fulfillmentStatus)! - statusRank.get(b.fulfillmentStatus)! ||
+        a.createdAt.getTime() - b.createdAt.getTime(),
+    );
 }

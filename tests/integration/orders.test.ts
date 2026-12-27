@@ -7,6 +7,7 @@ import {
   createOrder,
   markOrderPaid,
 } from '@/app/(app)/orders/actions';
+import { advanceOrderStatus } from '@/app/(app)/queue/actions';
 import { createDb } from '@/db/client';
 import {
   addOns,
@@ -23,7 +24,7 @@ import {
   users,
 } from '@/db/schema';
 import { seedMenu } from '@/db/seed-menu';
-import { getOrderDetail } from '@/lib/ordering/orders';
+import { getOrderDetail, getQueueOrders } from '@/lib/ordering/orders';
 import type { CreateOrderInput, OrderItemInput } from '@/lib/ordering/shared';
 
 const mockAuth = vi.hoisted(() => ({ user: null as { id: string } | null }));
@@ -1058,6 +1059,158 @@ describe.skipIf(!hasEnv)('order creation and pricing on the development Supabase
     await expect(markOrderPaid({ orderId: fresh.orderId!, method: 'cash' })).rejects.toMatchObject({
       digest: expect.stringContaining('/sign-in'),
     });
+    asActor(null);
+  });
+
+  it('IP5-01/02/03/05: queue projection, strict transitions, role checks, conflicts, and audit', async () => {
+    asActor(cashierId);
+    const placed = await createOrder(
+      orderPayload({
+        customerFirstName: 'Queue Guest',
+        items: [await tempItem({ extraAddonIds: [tempPaidAddonId], note: 'less ice' })],
+      }),
+    );
+    const orderId = placed.orderId!;
+
+    // Placed is not queued and cannot skip straight to preparing.
+    expect((await getQueueOrders()).some((order) => order.id === orderId)).toBe(false);
+    asActor(baristaId);
+    let result = await advanceOrderStatus({ orderId, status: 'preparing' });
+    expect(result.error).toContain('Refresh');
+    expect(result.success).toBeUndefined();
+
+    // Invalid input and missing orders are clean errors.
+    expect((await advanceOrderStatus({ orderId: 'not-a-uuid', status: 'preparing' } as never)).error).toBeTruthy();
+    expect((await advanceOrderStatus({ orderId, status: 'paid' } as never)).error).toBeTruthy();
+    expect((await advanceOrderStatus({ orderId: randomUUID(), status: 'preparing' })).error).toBe('Order not found.');
+
+    // Cashier marks paid; the queue includes it with a minimized projection (no prices/payment/discount/audit).
+    asActor(cashierId);
+    await markOrderPaid({ orderId, method: 'gcash' });
+    const queued = (await getQueueOrders()).find((order) => order.id === orderId)!;
+    expect(queued).toMatchObject({ customerFirstName: 'Queue Guest', fulfillmentStatus: 'paid' });
+    expect(queued.items).toHaveLength(1);
+    expect(queued.items[0]).toMatchObject({
+      size: 'medio',
+      sugarPercent: 50,
+      note: 'less ice',
+      quantity: 1,
+    });
+    expect(queued.items[0].addOns.map((addon) => addon.name).sort()).toEqual(
+      [`Test Order Extra ${runId}`, `Test Order Included ${runId}`].sort(),
+    );
+    expect(Object.keys(queued).sort()).toEqual(['createdAt', 'customerFirstName', 'fulfillmentStatus', 'id', 'items']);
+    expect(Object.keys(queued.items[0]).sort()).toEqual([
+      'addOns',
+      'categoryName',
+      'fruitTeaBase',
+      'id',
+      'note',
+      'productName',
+      'quantity',
+      'size',
+      'sugarPercent',
+    ]);
+    expect(JSON.stringify(queued)).not.toMatch(/centavos|price|discount|payment|method|payable|idNumber|audit/i);
+
+    // Manager/Cashier cannot mark Preparing/Ready; Barista cannot mark Claimed.
+    asActor(cashierId);
+    await expect(advanceOrderStatus({ orderId, status: 'preparing' })).rejects.toMatchObject({
+      digest: expect.stringContaining('/home?denied=1'),
+    });
+    asActor(managerId);
+    await expect(advanceOrderStatus({ orderId, status: 'preparing' })).rejects.toMatchObject({
+      digest: expect.stringContaining('/home?denied=1'),
+    });
+    await expect(advanceOrderStatus({ orderId, status: 'ready' })).rejects.toMatchObject({
+      digest: expect.stringContaining('/home?denied=1'),
+    });
+    asActor(baristaId);
+    await expect(advanceOrderStatus({ orderId, status: 'claimed' })).rejects.toMatchObject({
+      digest: expect.stringContaining('/home?denied=1'),
+    });
+
+    // paid → preparing (Barista), duplicate conflict rejected without a second audit.
+    result = await advanceOrderStatus({ orderId, status: 'preparing' });
+    expect(result.success).toBe('Order marked Preparing.');
+    let [row] = await db.select().from(orders).where(eq(orders.id, orderId));
+    expect(row.fulfillmentStatus).toBe('preparing');
+    const duplicate = await advanceOrderStatus({ orderId, status: 'preparing' });
+    expect(duplicate.error).toBe('This order is Preparing, not Paid. Refresh and try again.');
+    expect(duplicate.success).toBeUndefined();
+
+    // Skipping preparing → claimed is rejected and writes nothing.
+    asActor(cashierId);
+    const skipped = await advanceOrderStatus({ orderId, status: 'claimed' });
+    expect(skipped.error).toBe('This order is Preparing, not Ready. Refresh and try again.');
+    [row] = await db.select().from(orders).where(eq(orders.id, orderId));
+    expect(row.fulfillmentStatus).toBe('preparing');
+
+    // preparing → ready (Owner), then ready → claimed (Cashier); claimed leaves the queue.
+    asActor(ownerId);
+    result = await advanceOrderStatus({ orderId, status: 'ready' });
+    expect(result.success).toBe('Order marked Ready.');
+    asActor(cashierId);
+    result = await advanceOrderStatus({ orderId, status: 'claimed' });
+    expect(result.success).toBe('Order marked Claimed.');
+    expect((await getQueueOrders()).some((order) => order.id === orderId)).toBe(false);
+    [row] = await db.select().from(orders).where(eq(orders.id, orderId));
+    expect(row.fulfillmentStatus).toBe('claimed');
+    const alreadyClaimed = await advanceOrderStatus({ orderId, status: 'claimed' });
+    expect(alreadyClaimed.error).toBe('This order is Claimed, not Ready. Refresh and try again.');
+
+    const statusAudits = (await auditRowsForOrder(orderId)).filter(
+      (audit) => audit.action === 'order.status_changed',
+    );
+    expect(statusAudits).toHaveLength(3);
+    expect(statusAudits.map((audit) => [audit.actorId, audit.beforeData, audit.afterData])).toEqual(
+      expect.arrayContaining([
+        [baristaId, { fulfillment_status: 'paid' }, { fulfillment_status: 'preparing' }],
+        [ownerId, { fulfillment_status: 'preparing' }, { fulfillment_status: 'ready' }],
+        [cashierId, { fulfillment_status: 'ready' }, { fulfillment_status: 'claimed' }],
+      ]),
+    );
+
+    // Owner can also mark Preparing/Ready; Manager can mark Claimed.
+    asActor(cashierId);
+    const managerOrder = await createOrder(orderPayload({ items: [await tempItem()] }));
+    await markOrderPaid({ orderId: managerOrder.orderId!, method: 'cash' });
+    asActor(ownerId);
+    expect((await advanceOrderStatus({ orderId: managerOrder.orderId!, status: 'preparing' })).success).toBe(
+      'Order marked Preparing.',
+    );
+    expect((await advanceOrderStatus({ orderId: managerOrder.orderId!, status: 'ready' })).success).toBe(
+      'Order marked Ready.',
+    );
+    asActor(managerId);
+    expect((await advanceOrderStatus({ orderId: managerOrder.orderId!, status: 'claimed' })).success).toBe(
+      'Order marked Claimed.',
+    );
+
+    // Forced audit failure rolls the status change back; retry succeeds.
+    asActor(cashierId);
+    const rollbackOrder = await createOrder(orderPayload({ items: [await tempItem()] }));
+    await markOrderPaid({ orderId: rollbackOrder.orderId!, method: 'cash' });
+    asActor(baristaId);
+    auditControl.failNext = true;
+    const failed = await advanceOrderStatus({ orderId: rollbackOrder.orderId!, status: 'preparing' });
+    expect(failed.error).toBe('Could not update the order status. Try again.');
+    const [stillPaid] = await db.select().from(orders).where(eq(orders.id, rollbackOrder.orderId!));
+    expect(stillPaid.fulfillmentStatus).toBe('paid');
+    expect(
+      (await auditRowsForOrder(rollbackOrder.orderId!)).filter(
+        (audit) => audit.action === 'order.status_changed',
+      ),
+    ).toHaveLength(0);
+    expect((await advanceOrderStatus({ orderId: rollbackOrder.orderId!, status: 'preparing' })).success).toBe(
+      'Order marked Preparing.',
+    );
+
+    // Unauthenticated direct call redirects to sign-in.
+    asActor(null);
+    await expect(
+      advanceOrderStatus({ orderId: rollbackOrder.orderId!, status: 'ready' }),
+    ).rejects.toMatchObject({ digest: expect.stringContaining('/sign-in') });
     asActor(null);
   });
 });

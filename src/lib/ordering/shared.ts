@@ -22,6 +22,36 @@ export const ORDER_STATUS_LABELS = {
 
 export type OrderStatus = keyof typeof ORDER_STATUS_LABELS;
 
+// Only the next status is legal; skipped, backwards, and repeated transitions are rejected.
+export const ORDER_STATUS_TRANSITIONS: Record<OrderStatus, readonly OrderStatus[]> = {
+  placed: ['paid', 'cancelled'],
+  paid: ['preparing'],
+  preparing: ['ready'],
+  ready: ['claimed'],
+  claimed: [],
+  cancelled: [],
+};
+
+export function canTransitionOrderStatus(from: OrderStatus, to: OrderStatus): boolean {
+  return ORDER_STATUS_TRANSITIONS[from]?.includes(to) ?? false;
+}
+
+export const ORDER_STATUS_ACTIONS = ['preparing', 'ready', 'claimed'] as const;
+export type OrderStatusAction = (typeof ORDER_STATUS_ACTIONS)[number];
+export const ORDER_STATUS_ACTION_FROM: Record<OrderStatusAction, OrderStatus> = {
+  preparing: 'paid',
+  ready: 'preparing',
+  claimed: 'ready',
+};
+export const ORDER_STATUS_ACTION_LABELS: Record<OrderStatusAction, string> = {
+  preparing: 'Start preparing',
+  ready: 'Mark ready',
+  claimed: 'Mark claimed',
+};
+
+export const QUEUE_STATUSES = ['paid', 'preparing', 'ready'] as const;
+export type QueueStatus = (typeof QUEUE_STATUSES)[number];
+
 export const PAYMENT_METHODS = ['cash', 'gcash'] as const;
 export type PaymentMethod = (typeof PAYMENT_METHODS)[number];
 
@@ -144,4 +174,36 @@ export type ApplyDiscountInput = {
 export type MarkOrderPaidInput = {
   orderId: string;
   method: PaymentMethod;
+};
+
+export type AdvanceOrderStatusInput = {
+  orderId: string;
+  status: OrderStatusAction;
+};
+
+// Queue projection for every role, including Barista: no prices, discounts, payments, or audit data.
+export type QueueOrderAddOn = {
+  addonId: string;
+  name: string;
+  isIncluded: boolean;
+};
+
+export type QueueOrderItem = {
+  id: string;
+  productName: string;
+  categoryName: string;
+  size: 'medio' | 'grande';
+  sugarPercent: SugarPercent;
+  fruitTeaBase: FruitTeaBase | null;
+  note: string | null;
+  quantity: number;
+  addOns: QueueOrderAddOn[];
+};
+
+export type QueueOrder = {
+  id: string;
+  customerFirstName: string;
+  fulfillmentStatus: QueueStatus;
+  createdAt: Date;
+  items: QueueOrderItem[];
 };

@@ -1,13 +1,53 @@
 # BigBrew — Progress and Session Handoff
 
 - **Last updated:** 2026-12-27
-- **Overall status:** Gates 0–5 complete. Gate 6 in progress — **Slice 1 (authentication, roles, staff accounts)** committed/pushed 2026-12-26 (`29d56ff`); **Slice 2 (menu catalog and menu/price management)** approved, committed/pushed 2026-12-26 (`30928e0`); **Slice 3 (order creation and pricing)** approved, committed/pushed 2026-12-26 (`b02707e`); **Slice 4 (Senior/PWD discount and manual payment recording)** implemented and verified on the dev Supabase project 2026-12-26, approved and committed/pushed 2026-12-27 (`6c6493f`); **ADR-009 order input validation hardening** implemented and verified 2026-12-27 (migration `0004_validation_hardening` applied to dev; committing/pushing in this session).
+- **Overall status:** Gates 0–5 complete. Gate 6 in progress — **Slice 1 (authentication, roles, staff accounts)** committed/pushed 2026-12-26 (`29d56ff`); **Slice 2 (menu catalog and menu/price management)** approved, committed/pushed 2026-12-26 (`30928e0`); **Slice 3 (order creation and pricing)** approved, committed/pushed 2026-12-26 (`b02707e`); **Slice 4 (Senior/PWD discount and manual payment recording)** implemented and verified on the dev Supabase project 2026-12-26, approved and committed/pushed 2026-12-27 (`6c6493f`); **ADR-009 order input validation hardening** implemented, verified, committed/pushed 2026-12-27 (`39de4b2`); **Slice 5 (Barista queue and fulfillment statuses)** implemented and verified 2026-12-27 (awaiting commit/push approval).
 - **Current SDLC phase:** Gate 6 — Implementation
-- **Current task:** ADR-009 validation hardening implemented and verified 2026-12-27; next is Slice 5 — Barista queue and fulfillment statuses.
+- **Current task:** Slice 5 implemented and verified 2026-12-27; awaiting commit/push approval; next is Slice 6 — Refund and remake handling.
 
 > This is a concise handoff, not a conversation transcript. Update it after every meaningful session. Never invent completed work or test results.
 
-## 0. Completed this session (2026-12-27) — ADR-009 order input validation hardening
+## 0. Completed this session (2026-12-27) — Slice 5: Barista queue and fulfillment statuses
+
+### What exists now
+
+- **Shared rules (`src/lib/ordering/shared.ts`, `src/lib/validation.ts`):**
+  - Strict fulfillment transition table `ORDER_STATUS_TRANSITIONS` + `canTransitionOrderStatus(from, to)` (`placed → paid`, `placed → cancelled`, `paid → preparing`, `preparing → ready`, `ready → claimed`; no skips/backwards/repeats).
+  - Queue action metadata `ORDER_STATUS_ACTIONS` (`preparing`, `ready`, `claimed`), `ORDER_STATUS_ACTION_FROM`, `ORDER_STATUS_ACTION_LABELS`, `QUEUE_STATUSES`, `QueueOrder`/`QueueOrderItem`/`QueueOrderAddOn` minimized projection types, `AdvanceOrderStatusInput`.
+  - `advanceOrderStatusSchema` (strict object: `orderId` uuid, `status` enum `preparing|ready|claimed`; rejects extra/unknown fields).
+- **Queue read model (`src/lib/ordering/orders.ts`):**
+  - `getQueueOrders()` returns only `paid`, `preparing`, `ready` orders ordered Paid → Preparing → Ready then oldest first.
+  - Projection selects only id, first name, fulfillment status, time, drink name/category/size/sugar/Fruit Tea base/note/quantity, and add-on names + included flag. It never selects price, total, discount, payment, or audit fields; caller must hold `view_queue`.
+  - Comment marks Slice 6 extension: exclude fully refunded orders once refunds exist.
+- **Server action (`src/app/(app)/queue/actions.ts`):**
+  - `advanceOrderStatus({ orderId, status })`: server permission check (`mark_preparing_ready` for `preparing`/`ready`; `mark_claimed` for `claimed`), strict validation, one transaction with order row locked `FOR UPDATE`, strict previous-status check, conditional status update, audit `order.status_changed` with `beforeData`/`afterData` fulfillment statuses, revalidates `/queue` and `/orders/[id]`.
+  - Conflicts/invalid transitions return a clear refresh message (e.g. `This order is Preparing, not Paid. Refresh and try again.`) and write nothing; audit failure rolls back the status change.
+- **UI (`src/app/(app)/queue/page.tsx`, `queue-action-button.tsx`, `refresh-queue-button.tsx`; layout/home):**
+  - New `/queue` page for all roles with `view_queue`: "Barista Queue" heading, Refresh button, Paid/Preparing/Ready sections, empty state "No pending orders.", mobile cards showing first name, drink count, time, drinks with options/add-ons/notes, and **no prices, discounts, or payment details** for anyone.
+  - Status buttons: `Start preparing` (Paid), `Mark ready` (Preparing) shown only for Barista/Owner; `Mark claimed` (Ready) shown only for Owner/Manager/Cashier. Buttons show `Updating...`, disable while pending, and surface conflict/no-connection messages.
+  - `Queue` link added to main nav and home page for all roles; home copy updated. Existing full order detail route still requires `take_order` (Barista denied).
+- **Tests:**
+  - Unit (`tests/unit/ordering.test.ts`): transition table exhaustive, action → previous status, role matrix (`mark_preparing_ready` = barista/owner; `mark_claimed` = cashier/manager/owner; `view_queue` = all), strict action input validation.
+  - Integration (`tests/integration/orders.test.ts`): queue excludes placed/claimed, includes paid with minimized keys and no price/discount/payment/audit text, role denials on direct calls, Barista/Owner preparing-ready, Cashier/Manager claiming, duplicate/skipped/claimed conflicts with refresh message and no write, audit rows for each transition with actor/before/after, audit-failure rollback + retry, missing/invalid input, unauthenticated redirect.
+  - E2E (`tests/e2e/orders.spec.ts`): 5 tests now; adds full flow — Cashier pays a fresh order, views the queue without a preparing button or price; Barista opens queue with no `₱`/payment fields, starts preparing, marks ready, has no claim button; Cashier sees Ready card and marks Claimed; card leaves queue; DB status `claimed` and 3 status-change audit rows. Existing Barista denial test also checks `/queue` access with no prices.
+
+### Verified this session — exact commands / results
+
+- `npm run typecheck` — pass.
+- `npm run lint` — pass.
+- `npm run build` — pass (`/queue` route generated).
+- `npx vitest run tests/unit/ordering.test.ts` — **21 passed** (was 18).
+- `npx vitest run tests/integration/orders.test.ts` — **14 passed** (was 13). One initial run hit a 10s `beforeAll` hook timeout against dev Supabase; immediate rerun passed (79.2s).
+- `npm test` — **9 files, 126 passed, 1 skipped** (expected last-active-Owner integration test on real dev DB).
+- E2E orders against production build on port 3100: `$env:PLAYWRIGHT_BASE_URL='http://localhost:3100'; npx playwright test tests/e2e/orders.spec.ts` — **5 passed** (1.0m). First run failed only because the Queue link appeared twice (home card + nav) in the denial test; fixed with `.first()` and full rerun passed.
+- `tests/e2e/auth.spec.ts` and `tests/e2e/menu.spec.ts` not rerun this session. No DB migration was needed for Slice 5 (uses existing `orders` status column and `audit_logs`).
+
+### Not done / pending
+
+- Awaiting owner approval to commit/push Slice 5.
+- Slice 6 refunds/remakes (including excluding fully refunded orders from queue and blocking claim), later slices, and production setup not started.
+
+## 0.1 Historical record (2026-12-27) — ADR-009 order input validation hardening
 
 ### What exists now
 
@@ -41,11 +81,11 @@
 - Slice 5 (Barista queue and fulfillment statuses) and later slices not started.
 - Owner manual phone check of the new helpers/keyboard remains optional/recommended.
 
-## 0.1 Historical record (2026-12-26) — Slice 4: Senior/PWD discount and manual payment recording
+## 0.2 Historical record (2026-12-26) — Slice 4: Senior/PWD discount and manual payment recording
 
 > Historical record of Slice 4 implementation.
 
-## 0.2 Historical record (2026-12-27, docs-only before implementation) — validation rules confirmed and documented
+## 0.3 Historical record (2026-12-27, docs-only before implementation) — validation rules confirmed and documented
 
 - Owner confirmed the Senior/PWD ID number format (optional; blank allowed; else exact 19-char `RR-PPMM-BBB-NNNNNNN` for both Senior and PWD) and first-name rules (required, max 100, at least 2 letters, no digits, Unicode letters/spaces/period/hyphen/apostrophe only), with server + DB checks and clear errors. Recorded in ADR-009, ADR-004 amendment, PLAN, implementation-plan, specs, TODO. Implementation completed in §0 above.
 
@@ -129,9 +169,9 @@
 
 ## 2. Repository and implementation state
 
-- **Git:** repository `C:\Users\micha\Downloads\BigBrew_Project` (own repo, `main`), HEAD `733dc20` before this session's validation commit. Slice 4 feature commit `6c6493f`; Slice 3 `b02707e`; Slice 2 `30928e0`; Slice 1 `29d56ff`; earlier `c2a732f`, `7a05a17`, `6140cb5`.
-- **Working tree:** validation hardening code, schema/migration, UI, tests, and docs updates (`PLAN.md`, `PROGRESS.md`, `TODO.md`, `implementation-plan.md`, `docs/decisions/009-order-input-validation.md`, specs) being committed/pushed 2026-12-27. `.env.local` is ignored and was never staged.
-- **Docs status update:** ADR-009 validation hardening implemented and verified 2026-12-27. Slice 4 is committed/pushed (`6c6493f`); Slice 5 next.
+- **Git:** repository `C:\Users\micha\Downloads\BigBrew_Project` (own repo, `main`), HEAD `39de4b2` (ADR-009 validation hardening, committed/pushed 2026-12-27). Slice 4 feature commit `6c6493f`; Slice 3 `b02707e`; Slice 2 `30928e0`; Slice 1 `29d56ff`; earlier `c2a732f`, `7a05a17`, `6140cb5`.
+- **Working tree:** Slice 5 code (`queue` page/actions/client buttons, shared transitions/validation, queue read model, nav/home links), tests, and docs updates (`PLAN.md`, `PROGRESS.md`, `TODO.md`) uncommitted, awaiting commit/push approval. `.env.local` is ignored and was never staged.
+- **Docs status update:** Slice 5 implemented and verified 2026-12-27 (awaiting commit/push). Slice 4 is committed/pushed (`6c6493f`); validation hardening is committed/pushed (`39de4b2`); Slice 6 next after Slice 5 commit.
 - **Local env names:** `NEXT_PUBLIC_SUPABASE_URL`, `NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY`, `SUPABASE_SECRET_KEY`, `DATABASE_URL` (transaction pooler 6543 + `?sslmode=require`). No secrets are recorded in docs.
 - **Development Supabase project:** created 2026-12-25 (`bigbrew-dev`), public signup disabled, automatic RLS/table grants off, Data API on but blocked for app tables via grants + RLS. Migrations `0000` + `0001` + `0002` + `0003_discounts_payments` + `0004_validation_hardening` applied; menu seeded; real dev Owner seeded by owner (owner-reported, not re-checked here). Existing invalid dev rows were inspected and deleted with explicit owner approval before migration `0004`.
 - **Production Supabase project:** not created (deferred).
@@ -139,6 +179,12 @@
 - **Test tooling:** installed; browser binaries on this machine only. No CI.
 
 ## 3. Documentation changed
+
+### 2026-12-27 (Slice 5 implemented)
+
+- `docs/PLAN.md`, `docs/PROGRESS.md`, `docs/TODO.md`.
+- Code added/changed: `src/lib/ordering/shared.ts`, `src/lib/ordering/orders.ts`, `src/lib/validation.ts`, `src/app/(app)/queue/{page.tsx,actions.ts,queue-action-button.tsx,refresh-queue-button.tsx}`, `src/app/(app)/layout.tsx`, `src/app/(app)/home/page.tsx`, `tests/unit/ordering.test.ts`, `tests/integration/orders.test.ts`, `tests/e2e/orders.spec.ts`.
+- No new table, migration, or dependency; `audit_logs` records `order.status_changed`.
 
 ### 2026-12-27 (validation hardening implemented)
 
@@ -154,9 +200,9 @@
 
 ## 4. Tests and verification status (cumulative)
 
-- Typecheck, lint, build, unit + integration tests pass on dev: `npm test` — 9 files, 122 passed, 1 expected skip. E2E orders — 4 passed against production build on port 3100 (2026-12-27). E2E menu/auth were not rerun this session.
-- Security controls implemented/tested on dev: RLS + revoked grants + Data API block on all 12 app tables (adds `payments`, `discounts`), active-profile gating, idle signed cookie, generic sign-in errors, server-side permission + state checks on menu/order/discount/payment actions, audit rows for menu changes, order creation, cancellation, discount, and payment without secrets/ID numbers, audit-failure rollback, unique order payment/discount, last-Owner guard, Auth bans on deactivate, secure production cookies, secret scan clean (Slice 1); ADR-009 validation server + DB check constraints and clear UI errors (2026-12-27).
-- Not verified: real-device shop workflow; production Supabase/Vercel deployment; backup/restore drill; Owner MFA; report priority order; auth/menu E2E reruns after later nav changes; Slice 5+ not started.
+- Typecheck, lint, build, unit + integration tests pass on dev: `npm test` — 9 files, 126 passed, 1 expected skip. E2E orders — 5 passed against production build on port 3100 (2026-12-27). E2E menu/auth were not rerun this session.
+- Security controls implemented/tested on dev: RLS + revoked grants + Data API block on all 12 app tables (adds `payments`, `discounts`), active-profile gating, idle signed cookie, generic sign-in errors, server-side permission + state checks on menu/order/discount/payment/queue-status actions, audit rows for menu changes, order creation, cancellation, discount, payment, and fulfillment status changes without secrets/ID numbers, audit-failure rollback, unique order payment/discount, last-Owner guard, Auth bans on deactivate, secure production cookies, secret scan clean (Slice 1); ADR-009 validation server + DB check constraints and clear UI errors (2026-12-27); Slice 5 minimized queue projection and strict transitions (2026-12-27).
+- Not verified: real-device shop workflow; production Supabase/Vercel deployment; backup/restore drill; Owner MFA; report priority order; auth/menu E2E reruns after later nav changes; Slice 6+ not started.
 
 ## 5. Open questions and blockers
 
@@ -179,18 +225,20 @@ Immediate:
 - [x] Slice 1 committed and pushed 2026-12-26 (`29d56ff`).
 - [x] Real dev Owner seeded (owner-reported 2026-12-26).
 - [x] 2026-12-27 validation rules confirmed and documented (docs-only; ADR-009, ADR-004 amendment, specs/PLAN/PROGRESS/TODO).
-- [x] Implement 2026-12-27 order input validation hardening and verify (server validation + DB check constraints `0004` + mobile UI + unit/integration/E2E tests). Committed/pushed 2026-12-27.
-- [ ] Start Slice 5 — Barista queue and fulfillment statuses.
+- [x] Implement 2026-12-27 order input validation hardening and verify (server validation + DB check constraints `0004` + mobile UI + unit/integration/E2E tests). Committed/pushed 2026-12-27 (`39de4b2`).
+- [x] Slice 5 — Barista queue and fulfillment statuses implemented and verified 2026-12-27 (awaiting commit/push approval).
+- [ ] Commit/push Slice 5 after owner approval, then start Slice 6 — Refund and remake handling.
 
 ## 6. Recommended next task
 
-1. Start **Slice 5 — Barista queue and fulfillment statuses** (`docs/implementation-plan.md` §5 Slice 5; `ux-flows.md` §7; `roles-permissions.md` §3): queue queries (Paid → Preparing → Ready, Barista projection omits prices/discounts/payment/reports/audit), server actions `paid → preparing` and `preparing → ready` (Barista/Owner only) and `ready → claimed` (Owner/Manager/Cashier), conditional updates with conflict refresh, audit status changes, queue/detail mobile UI. Keep money state derived in the read model. Later Slice 6 refunds will exclude fully refunded orders from the queue and block claiming them.
+1. Commit/push Slice 5 after explicit approval (if not already committed).
+2. Start **Slice 6 — Refund and remake handling** (`docs/implementation-plan.md` §5 Slice 6; `ux-flows.md` §8; `payments-discounts-refunds.md`; `roles-permissions.md` §3): migration for `refunds`, `refund_lines`, `remakes` + RLS lockdown, remake record/Done actions, refund approval action (Manager/Owner only, cash only, per-drink caps, final full-refund remainder), derived money states (`unpaid`/`paid`/`partially_refunded`/`refunded`), exclude fully refunded orders from the queue and block claiming (extend Slice 5 `getQueueOrders`/`advanceOrderStatus` shortcut), UI and tests.
 
 ## 7. Session handoff
 
 ### Start here next session
 
-Read `AGENTS.md`, `docs/PLAN.md`, this file, and `docs/TODO.md`. Verify the working tree/commit state first — validation hardening (ADR-009) was committed/pushed 2026-12-27, Slice 4 was `6c6493f`. Open `docs/implementation-plan.md` §5 Slice 5 and the relevant specs (`ux-flows.md` §7, `roles-permissions.md` §3, `menu-and-ordering.md`, `data-model.md`).
+Read `AGENTS.md`, `docs/PLAN.md`, this file, and `docs/TODO.md`. Verify the working tree/commit state first — Slice 5 was implemented and verified 2026-12-27; confirm whether it was committed/pushed after approval (validation hardening `39de4b2`, Slice 4 `6c6493f`). Open `docs/implementation-plan.md` §5 Slice 6 and the relevant specs (`ux-flows.md` §8, `payments-discounts-refunds.md`, `roles-permissions.md` §3, `data-model.md`).
 
 ### Important context to preserve
 
@@ -212,4 +260,4 @@ Read `AGENTS.md`, `docs/PLAN.md`, this file, and `docs/TODO.md`. Verify the work
 
 ### Current verification status
 
-Slices 1–4 are committed/pushed (`29d56ff`, `30928e0`, `b02707e`, `6c6493f`; docs status `733dc20`). ADR-009 validation hardening is implemented and verified on dev per §0 (migration `0004_validation_hardening` applied to dev; typecheck, lint, build pass; `npm test` 9 files = 122 passed + 1 expected skip; 4 Playwright order E2E tests passed against production build on port 3100); committing/pushing 2026-12-27. Slice 5 and later slices and production setup remain not started.
+Slices 1–4 and ADR-009 validation hardening are committed/pushed (`29d56ff`, `30928e0`, `b02707e`, `6c6493f`, `39de4b2`). Slice 5 is implemented and verified on dev per §0 (no migration needed; typecheck, lint, build pass; `npm test` 9 files = 126 passed + 1 expected skip; 5 Playwright order E2E tests passed against production build on port 3100); uncommitted pending explicit approval. Slice 6, later slices, and production setup remain not started.

@@ -1,6 +1,15 @@
 import { describe, expect, it } from 'vitest';
 import { calculateOrderTotals, calculateSeniorPwdDiscount } from '@/lib/ordering/pricing';
 import {
+  canTransitionOrderStatus,
+  ORDER_STATUS_ACTION_FROM,
+  ORDER_STATUS_ACTIONS,
+  ORDER_STATUS_LABELS,
+  type OrderStatus,
+} from '@/lib/ordering/shared';
+import { can, ROLES } from '@/lib/permissions';
+import {
+  advanceOrderStatusSchema,
   applyDiscountSchema,
   createOrderSchema,
   markOrderPaidSchema,
@@ -322,6 +331,64 @@ describe('order creation input validation', () => {
         createOrderSchema.safeParse({ ...validOrder, items: [{ ...validItem, fruitTeaBase }] }).success,
         fruitTeaBase,
       ).toBe(true);
+    }
+  });
+});
+
+describe('queue fulfillment transitions and roles', () => {
+  it('allows only the strict fulfillment status transitions', () => {
+    const valid = new Set([
+      'placed>paid',
+      'placed>cancelled',
+      'paid>preparing',
+      'preparing>ready',
+      'ready>claimed',
+    ]);
+    const statuses = Object.keys(ORDER_STATUS_LABELS) as OrderStatus[];
+    for (const from of statuses) {
+      for (const to of statuses) {
+        expect(canTransitionOrderStatus(from, to), `${from}>${to}`).toBe(valid.has(`${from}>${to}`));
+      }
+    }
+  });
+
+  it('maps each queue action to its required previous status and permission matrix', () => {
+    for (const action of ORDER_STATUS_ACTIONS) {
+      expect(canTransitionOrderStatus(ORDER_STATUS_ACTION_FROM[action], action), action).toBe(true);
+      expect(canTransitionOrderStatus('placed', action), `${action} from placed`).toBe(false);
+    }
+    expect(ORDER_STATUS_ACTION_FROM).toEqual({
+      preparing: 'paid',
+      ready: 'preparing',
+      claimed: 'ready',
+    });
+
+    const prepareRoles = ROLES.filter((role) => can(role, 'mark_preparing_ready'));
+    expect(prepareRoles.sort()).toEqual(['barista', 'owner']);
+    const claimRoles = ROLES.filter((role) => can(role, 'mark_claimed'));
+    expect(claimRoles.sort()).toEqual(['cashier', 'manager', 'owner']);
+    expect(ROLES.filter((role) => can(role, 'view_queue')).sort()).toEqual([
+      'barista',
+      'cashier',
+      'manager',
+      'owner',
+    ]);
+  });
+
+  it('validates queue status action input strictly', () => {
+    for (const status of ORDER_STATUS_ACTIONS) {
+      expect(advanceOrderStatusSchema.safeParse({ orderId: ID_A, status }).success, status).toBe(true);
+    }
+    for (const input of [
+      { orderId: ID_A, status: 'placed' },
+      { orderId: ID_A, status: 'paid' },
+      { orderId: ID_A, status: 'cancelled' },
+      { orderId: ID_A, status: 'done' },
+      { orderId: ID_A, status: 'preparing', extra: true },
+      { orderId: 'not-a-uuid', status: 'preparing' },
+      { status: 'preparing' },
+    ]) {
+      expect(advanceOrderStatusSchema.safeParse(input).success, JSON.stringify(input)).toBe(false);
     }
   });
 });

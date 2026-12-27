@@ -5,19 +5,19 @@ import { can } from '@/lib/permissions';
 const ROLE_HOME = {
   owner: {
     heading: 'Owner home',
-    body: 'Take orders, manage the menu, and manage staff accounts here. Queue, Stock, and Reports will live here in later slices.',
+    body: 'Take orders, manage the menu, manage staff accounts, and check the drink queue here. Stock and Reports will live here in later slices.',
   },
   manager: {
     heading: 'Manager home',
-    body: 'Take orders and manage the menu and prices here. Queue, Stock, and Reports will live here in later slices.',
+    body: 'Take orders, manage the menu and prices, and check the drink queue here. Stock and Reports will live here in later slices.',
   },
   cashier: {
     heading: 'Cashier home',
-    body: 'Create new orders here. Payment actions and the drink queue will live here in later slices.',
+    body: 'Create new orders and check the drink queue here. Refunds and remakes will live here in later slices.',
   },
   barista: {
     heading: 'Barista home',
-    body: 'The drink queue will live here.',
+    body: 'Open the queue to see paid orders and update Preparing and Ready.',
   },
 } as const;
 
@@ -31,6 +31,7 @@ export default async function HomePage({
   const copy = ROLE_HOME[actor.role];
   const canManageMenu = can(actor.role, 'manage_menu');
   const canTakeOrder = can(actor.role, 'take_order');
+  const canViewQueue = can(actor.role, 'view_queue');
 
   return (
     <section>
@@ -42,6 +43,14 @@ export default async function HomePage({
         </p>
       ) : null}
       <div className="mt-6 flex flex-wrap gap-2">
+        {canViewQueue ? (
+          <Link
+            href="/queue"
+            className="inline-flex min-h-11 items-center rounded-lg border border-stone-300 px-4 font-medium"
+          >
+            Queue
+          </Link>
+        ) : null}
         {canTakeOrder ? (
           <Link
             href="/orders/new"

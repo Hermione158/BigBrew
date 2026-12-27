@@ -6,6 +6,7 @@ import {
   DISCOUNT_ID_TYPES,
   FRUIT_TEA_BASES,
   MAX_LINE_ITEMS,
+  ORDER_STATUS_ACTIONS,
   MAX_LINE_QUANTITY,
   MAX_NOTE_LENGTH,
   PAYMENT_METHODS,
@@ -227,6 +228,11 @@ export const applyDiscountSchema = z.strictObject({
 export const markOrderPaidSchema = z.strictObject({
   orderId: z.uuid(),
   method: z.enum(PAYMENT_METHODS),
+});
+
+export const advanceOrderStatusSchema = z.strictObject({
+  orderId: z.uuid(),
+  status: z.enum(ORDER_STATUS_ACTIONS),
 });
 
 export function firstIssue(error: z.ZodError): string {

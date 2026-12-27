@@ -35,6 +35,8 @@ const cashierEmail = `e2e-cashier-${runId}@example.invalid`;
 const baristaEmail = `e2e-barista-${runId}@example.invalid`;
 const password = `Order-${runId}-pw`;
 const guestName = 'Eve Guest';
+const letterRunId = runId.replace(/[0-9]/g, (digit) => 'abcdefghij'[Number(digit)]);
+const queueGuestName = `Queue ${letterRunId}`;
 const categoryName = `E2E Order Category ${runId}`;
 const flavorName = `E2E Order Flavor ${runId}`;
 const includedAddonName = `E2E Included ${runId}`;
@@ -308,6 +310,13 @@ test.describe('order creation and cancellation', () => {
 
     await page.goto(`/orders/${randomUUID()}`);
     await expect(page).toHaveURL(/\/home\?denied=1$/);
+
+    // Barista can open the queue, which shows no prices.
+    await expect(page.getByRole('link', { name: 'Queue' }).first()).toBeVisible();
+    await page.goto('/queue');
+    await expect(page).toHaveURL(/\/queue$/);
+    await expect(page.getByRole('heading', { name: 'Barista Queue' })).toBeVisible();
+    await expect(page.locator('body')).not.toContainText('₱');
   });
 
   async function signInCashier(page: Page) {
@@ -316,6 +325,19 @@ test.describe('order creation and cancellation', () => {
     await page.getByLabel('Password').fill(password);
     await page.getByRole('button', { name: 'Sign in' }).click();
     await expect(page).toHaveURL(/\/home$/);
+  }
+
+  async function signInBarista(page: Page) {
+    await page.goto('/sign-in');
+    await page.getByLabel('Email').fill(baristaEmail);
+    await page.getByLabel('Password').fill(password);
+    await page.getByRole('button', { name: 'Sign in' }).click();
+    await expect(page).toHaveURL(/\/home$/);
+  }
+
+  async function signOut(page: Page) {
+    await page.getByRole('button', { name: 'Sign out' }).click();
+    await expect(page).toHaveURL(/\/sign-in$/);
   }
 
   async function createDiscountOrder(page: Page, firstName: string) {
@@ -484,6 +506,82 @@ test.describe('order creation and cancellation', () => {
       expect(order.payableCentavos).toBe(5600);
     } finally {
       await verifyClient.end({ timeout: 2 });
+    }
+  });
+
+  test('Barista marks a paid order Preparing then Ready; Cashier marks it Claimed from the queue', async ({
+    page,
+  }) => {
+    await signInCashier(page);
+    const orderId = await createDiscountOrder(page, queueGuestName);
+    await page.getByRole('button', { name: 'Cash ₱71.00', exact: true }).click();
+    await page.getByRole('button', { name: 'Confirm payment' }).click();
+    await expect(page.getByText('Paid · manually marked as paid by E2E Order Cashier')).toBeVisible();
+
+    // Cashier can view the queue, sees no price on the card, and cannot start preparing.
+    await page.getByRole('link', { name: 'Queue' }).first().click();
+    await expect(page).toHaveURL(/\/queue$/);
+    const cardFor = (name: string) =>
+      page.locator('article', { has: page.getByRole('heading', { name }) });
+    const cashierCard = cardFor(queueGuestName);
+    await expect(cashierCard).toBeVisible();
+    await expect(cashierCard).toContainText('1 drink');
+    await expect(cashierCard).toContainText(discountFlavorName);
+    await expect(cashierCard).toContainText('Medio');
+    await expect(cashierCard).toContainText('Sugar 50%');
+    await expect(cashierCard.getByRole('button', { name: 'Start preparing' })).toHaveCount(0);
+    await expect(cashierCard).not.toContainText('₱');
+    await signOut(page);
+
+    // Barista queue is minimized (no prices, discounts, or payment details) and can start/ready.
+    await signInBarista(page);
+    await page.getByRole('link', { name: 'Queue' }).first().click();
+    await expect(page).toHaveURL(/\/queue$/);
+    await expect(page.locator('body')).not.toContainText('₱');
+    const baristaCard = cardFor(queueGuestName);
+    await expect(baristaCard).toBeVisible();
+    await expect(baristaCard).not.toContainText(/₱|Payable|GCash|Cash|Senior\/PWD|Manually marked/);
+    await baristaCard.getByRole('button', { name: 'Start preparing' }).click();
+    await expect(baristaCard.getByRole('button', { name: 'Mark ready' })).toBeVisible();
+    await expect(
+      page.locator('section', { has: page.getByRole('heading', { name: /^Preparing \(/ }) }).locator('article', {
+        has: page.getByRole('heading', { name: queueGuestName }),
+      }),
+    ).toBeVisible();
+    await baristaCard.getByRole('button', { name: 'Mark ready' }).click();
+    await expect(
+      page.locator('section', { has: page.getByRole('heading', { name: /^Ready \(/ }) }).locator('article', {
+        has: page.getByRole('heading', { name: queueGuestName }),
+      }),
+    ).toBeVisible();
+    await expect(baristaCard.getByRole('button', { name: 'Mark claimed' })).toHaveCount(0);
+    await signOut(page);
+
+    // Cashier sees the Ready order and marks it Claimed; it leaves the queue.
+    await signInCashier(page);
+    await page.getByRole('link', { name: 'Queue' }).first().click();
+    await expect(page).toHaveURL(/\/queue$/);
+    const readyCard = cardFor(queueGuestName);
+    await expect(readyCard).toBeVisible();
+    await readyCard.getByRole('button', { name: 'Mark claimed' }).click();
+    await expect(cardFor(queueGuestName)).toHaveCount(0);
+
+    const { client, db } = createDb(process.env.DATABASE_URL!);
+    try {
+      const [order] = await db.select().from(orders).where(eq(orders.id, orderId));
+      expect(order.fulfillmentStatus).toBe('claimed');
+      const audits = (await db.select().from(auditLogs).where(eq(auditLogs.entityId, orderId))).filter(
+        (row) => row.action === 'order.status_changed',
+      );
+      expect(audits.map((row) => [row.actorId, row.afterData])).toEqual(
+        expect.arrayContaining([
+          [baristaId, { fulfillment_status: 'preparing' }],
+          [baristaId, { fulfillment_status: 'ready' }],
+          [cashierId, { fulfillment_status: 'claimed' }],
+        ]),
+      );
+    } finally {
+      await client.end({ timeout: 2 });
     }
   });
 });
