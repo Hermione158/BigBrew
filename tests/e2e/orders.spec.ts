@@ -34,7 +34,7 @@ const runId = randomUUID().slice(0, 8);
 const cashierEmail = `e2e-cashier-${runId}@example.invalid`;
 const baristaEmail = `e2e-barista-${runId}@example.invalid`;
 const password = `Order-${runId}-pw`;
-const guestName = `Guest ${runId}`;
+const guestName = 'Eve Guest';
 const categoryName = `E2E Order Category ${runId}`;
 const flavorName = `E2E Order Flavor ${runId}`;
 const includedAddonName = `E2E Included ${runId}`;
@@ -193,6 +193,13 @@ test.describe('order creation and cancellation', () => {
     await page.getByRole('link', { name: 'New order' }).first().click();
     await expect(page).toHaveURL(/\/orders\/new$/);
 
+    // Invalid first names are rejected clearly, block confirmation, and are not silently changed.
+    await page.getByLabel('Customer first name').fill('A');
+    await expect(page.getByText('First name must contain at least 2 letters.')).toBeVisible();
+    await page.getByRole('button', { name: 'Confirm order' }).click();
+    await expect(page).toHaveURL(/\/orders\/new$/);
+    await page.getByLabel('Customer first name').fill('Juan123');
+    await expect(page.locator('#customer-first-name-error')).toContainText('no numbers');
     await page.getByLabel('Customer first name').fill(guestName);
 
     // Praf flavors are separated into two groups, Cream-Based first then Coffee-Based.
@@ -331,7 +338,7 @@ test.describe('order creation and cancellation', () => {
 
   test('Cashier applies Senior/PWD discount with ID fields and marks GCash paid', async ({ page }) => {
     await signInCashier(page);
-    const orderId = await createDiscountOrder(page, `Discount Guest ${runId}`);
+    const orderId = await createDiscountOrder(page, 'Discount Guest');
     const totals = page.locator('dl');
     await expect(totals).toContainText('Exact total');
     await expect(totals).toContainText('₱71.00');
@@ -341,7 +348,19 @@ test.describe('order creation and cancellation', () => {
       page.getByRole('heading', { name: 'Check the physical Senior/PWD ID first' }),
     ).toBeVisible();
     await page.getByLabel('ID type (optional)').selectOption('senior');
-    await page.getByLabel('ID number (optional)').fill(`TEST-ID-${runId}`);
+    const idInput = page.getByLabel('ID number (optional)');
+    await expect(page.getByText(/Format: RR-PPMM-BBB-NNNNNNN/)).toBeVisible();
+    // Invalid ID keeps the value, shows a clear error without echoing it, and does not apply the discount.
+    await idInput.fill('asdasd');
+    await expect(page.locator('#discount-id-number-error')).toContainText(
+      'Enter the ID number in the format',
+    );
+    await expect(page.locator('#discount-id-number-error')).not.toContainText('asdasd');
+    await page.getByRole('button', { name: 'Confirm discount' }).click();
+    await expect(idInput).toHaveValue('asdasd');
+    await expect(totals).toContainText('₱71.00');
+    await expect(totals).not.toContainText('Senior/PWD 20%');
+    await idInput.fill('12-3456-789-0123456');
     await page.getByRole('button', { name: 'Confirm discount' }).click();
 
     await expect(totals).toContainText('Senior/PWD 20%');
@@ -351,7 +370,7 @@ test.describe('order creation and cancellation', () => {
     await expect(totals).toContainText('₱56.00');
     await expect(page.getByRole('button', { name: 'Discount applied' })).toBeDisabled();
     await expect(page.getByText('Applied by E2E Order Cashier')).toBeVisible();
-    await expect(page.getByText(`ID: Senior · TEST-ID-${runId}`)).toBeVisible();
+    await expect(page.getByText('ID: Senior · 12-3456-789-0123456')).toBeVisible();
 
     const { client, db } = createDb(process.env.DATABASE_URL!);
     try {
@@ -361,7 +380,7 @@ test.describe('order creation and cancellation', () => {
         rateBps: 2000,
         amountCentavos: 1420,
         idType: 'senior',
-        idNumber: `TEST-ID-${runId}`,
+        idNumber: '12-3456-789-0123456',
         appliedBy: cashierId,
       });
       const [order] = await db.select().from(orders).where(eq(orders.id, orderId));
@@ -376,7 +395,7 @@ test.describe('order creation and cancellation', () => {
       const audits = await db.select().from(auditLogs).where(eq(auditLogs.entityId, orderId));
       const discountAudit = audits.find((row) => row.action === 'order.discount_applied');
       expect(discountAudit?.actorId).toBe(cashierId);
-      expect(JSON.stringify(discountAudit)).not.toContain(`TEST-ID-${runId}`);
+      expect(JSON.stringify(discountAudit)).not.toContain('12-3456-789-0123456');
       expect(JSON.stringify(discountAudit)).not.toContain('id_number');
     } finally {
       await client.end({ timeout: 2 });
@@ -421,7 +440,7 @@ test.describe('order creation and cancellation', () => {
 
   test('Cashier applies discount with blank ID fields and marks Cash paid', async ({ page }) => {
     await signInCashier(page);
-    const orderId = await createDiscountOrder(page, `Cash Guest ${runId}`);
+    const orderId = await createDiscountOrder(page, 'Cash Guest');
 
     await page.getByRole('button', { name: 'Apply Senior/PWD discount' }).click();
     await expect(page.getByLabel('ID type (optional)')).toHaveValue('');

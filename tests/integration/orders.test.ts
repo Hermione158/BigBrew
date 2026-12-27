@@ -701,7 +701,7 @@ describe.skipIf(!hasEnv)('order creation and pricing on the development Supabase
     const placed = await createOrder(orderPayload({ items: [await tempItem()] }));
     const orderId = placed.orderId!;
 
-    const applied = await applyDiscount({ orderId, idType: 'senior', idNumber: '  TEST-ID-12345  ' });
+    const applied = await applyDiscount({ orderId, idType: 'senior', idNumber: '  12-3456-789-0123456  ' });
     expect(applied.success).toBe('Senior/PWD discount applied.');
     const [discountRow] = await db.select().from(discounts).where(eq(discounts.orderId, orderId));
     expect(discountRow).toMatchObject({
@@ -710,7 +710,7 @@ describe.skipIf(!hasEnv)('order creation and pricing on the development Supabase
       rateBps: 2000,
       amountCentavos: 600,
       idType: 'senior',
-      idNumber: 'TEST-ID-12345',
+      idNumber: '12-3456-789-0123456',
       appliedBy: cashierId,
     });
     const [updatedOrder] = await db.select().from(orders).where(eq(orders.id, orderId));
@@ -743,7 +743,7 @@ describe.skipIf(!hasEnv)('order creation and pricing on the development Supabase
       applied_by: cashierId,
     });
     const auditText = JSON.stringify(discountAudits[0]);
-    expect(auditText).not.toContain('TEST-ID-12345');
+    expect(auditText).not.toContain('12-3456-789-0123456');
     expect(auditText).not.toContain('id_number');
     expect(auditText).not.toContain('id_type');
 
@@ -776,7 +776,7 @@ describe.skipIf(!hasEnv)('order creation and pricing on the development Supabase
     const ownerApplied = await applyDiscount({
       orderId: ownerOrder.orderId!,
       idType: 'pwd',
-      idNumber: 'OWNER-TEST-ID',
+      idNumber: '12-3456-789-0123457',
     });
     expect(ownerApplied.success).toBe('Senior/PWD discount applied.');
     const [ownerDiscount] = await db
@@ -792,7 +792,7 @@ describe.skipIf(!hasEnv)('order creation and pricing on the development Supabase
     auditControl.failNext = true;
     const failed = await applyDiscount({
       orderId: rollbackOrder.orderId!,
-      idNumber: 'SHOULD-NOT-STORE',
+      idNumber: '12-3456-789-0123458',
     });
     expect(failed.error).toBe('Could not apply the discount. Try again.');
     expect(
@@ -837,6 +837,78 @@ describe.skipIf(!hasEnv)('order creation and pricing on the development Supabase
       digest: expect.stringContaining('/sign-in'),
     });
     asActor(null);
+  });
+
+  it('VAL-02: rejects invalid ID numbers and first names clearly without writing data (server + DB checks)', async () => {
+    asActor(cashierId);
+    const placed = await createOrder(orderPayload({ items: [await tempItem()] }));
+    const orderId = placed.orderId!;
+    const [beforeOrder] = await db.select().from(orders).where(eq(orders.id, orderId));
+
+    for (const idNumber of [
+      'asdasd',
+      'A',
+      '123-456',
+      '1234567890123456',
+      '12-3456-789-012345',
+      '12-3456-789-01234567',
+      '12 3456 789 0123456',
+      '12/3456/789/0123456',
+    ]) {
+      const rejected = await applyDiscount({ orderId, idNumber });
+      expect(rejected.error, idNumber).toBeTruthy();
+      expect(rejected.error, idNumber).not.toContain(idNumber);
+      expect(rejected.success, idNumber).toBeUndefined();
+    }
+    expect(await db.select().from(discounts).where(eq(discounts.orderId, orderId))).toHaveLength(0);
+    const [afterOrder] = await db.select().from(orders).where(eq(orders.id, orderId));
+    expect(afterOrder).toMatchObject({
+      discountCentavos: beforeOrder.discountCentavos,
+      exactTotalCentavos: beforeOrder.exactTotalCentavos,
+      payableCentavos: beforeOrder.payableCentavos,
+    });
+    expect(
+      (await auditRowsForOrder(orderId)).filter((row) => row.action === 'order.discount_applied'),
+    ).toHaveLength(0);
+
+    for (const customerFirstName of ['A', '1', '123', 'Juan123', '@@', 'A'.repeat(101)]) {
+      const rejected = await createOrder(
+        orderPayload({ customerFirstName, items: [await tempItem()] }),
+      );
+      expect(rejected.error, customerFirstName).toBeTruthy();
+      expect(rejected.orderId, customerFirstName).toBeUndefined();
+    }
+    const validName = await createOrder(
+      orderPayload({ customerFirstName: 'Peña', items: [await tempItem()] }),
+    );
+    expect(validName.success).toBe('Order placed.');
+    expect((await getOrderDetail(validName.orderId!))!.customerFirstName).toBe('Peña');
+
+    const invalidOrderValues = {
+      idempotencyKey: randomUUID(),
+      createdBy: cashierId,
+      subtotalCentavos: 0,
+      discountCentavos: 0,
+      exactTotalCentavos: 0,
+      payableCentavos: 0,
+      roundingAdjustmentCentavos: 0,
+    };
+    for (const customerFirstName of ['A', '12', 'Juan123', '@@', ' Jo ', 'A'.repeat(101)]) {
+      await expect(
+        db.insert(orders).values({ ...invalidOrderValues, idempotencyKey: randomUUID(), customerFirstName }),
+        customerFirstName,
+      ).rejects.toThrow();
+    }
+    await expect(
+      db.insert(discounts).values({
+        orderId,
+        type: 'senior_pwd',
+        rateBps: 2000,
+        amountCentavos: 0,
+        idNumber: 'asdasd',
+        appliedBy: cashierId,
+      }),
+    ).rejects.toThrow();
   });
 
   it('IP4-03/04/05: marking paid is atomic, single-use, manual wording, and rejects invalid states', async () => {

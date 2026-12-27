@@ -1,11 +1,11 @@
 # Data Model — ERD and Data Dictionary
 
-- **Status:** Reviewed — Gate 4 owner review complete 2026-12-24; optional Senior/PWD ID capture approved 2026-12-25; no schema or migrations written yet
-- **Version:** 0.3
-- **Last updated:** 2026-12-25
+- **Status:** Reviewed — Gate 4 owner review complete 2026-12-24; optional Senior/PWD ID capture approved 2026-12-25; Senior/PWD ID number format and first-name validation rules confirmed 2026-12-27; schema/migrations updated incrementally through Slice 4 and ADR-009 validation hardening (migration `0004`)
+- **Version:** 0.4
+- **Last updated:** 2026-12-27
 - **Owner/reviewer:** Project owner
 - **Related requirements:** BB-FR-001..005, 007, 009..012, 014..019; BB-NFR-001, 002, 008..010
-- **Related ADRs:** ADR-002, ADR-003, ADR-004, ADR-006, ADR-007
+- **Related ADRs:** ADR-002, ADR-003, ADR-004, ADR-006, ADR-007, ADR-009
 
 ## 1. Purpose
 
@@ -24,7 +24,7 @@ Define the PostgreSQL entities, relationships, snapshots, and invariants before 
 - **Idempotency:** client-generated UUID idempotency keys prevent duplicate record creation from double taps or retries on order confirmation, refunds, remakes, and stock movements. Payment and discount are protected by `UNIQUE(order_id)` and status-transition checks. Duplicate keys return the existing result instead of creating another record.
 - **Enums:** fixed sets use PostgreSQL enums (or `CHECK`-constrained text); values below are the v1 sets.
 - **Supabase Data API lockdown:** the app reads/writes through Drizzle only. Every app table in `public` must have RLS enabled with no permissive policies and all privileges revoked from `anon` and `authenticated`, so the auto-generated Supabase Data API cannot expose business data. The server connects with a server-only role; verify grants in migration tests.
-- **No secrets in data:** no card numbers, CVVs, passwords, API keys, or payment secrets. Senior/PWD ID type and number are stored only on `discounts` (optional, personal data) and never in `audit_logs`, reports, CSV exports, or logs.
+- **No secrets in data:** no card numbers, CVVs, passwords, API keys, or payment secrets. Senior/PWD ID type and number are stored only on `discounts` (optional, personal data) and never in `audit_logs`, reports, CSV exports, or logs. When present, `id_number` must match the fixed 19-character format in §4.3.
 
 ## 3. ERD
 
@@ -62,6 +62,7 @@ erDiagram
 - `orders.payable_centavos` is a multiple of 100 centavos and is never negative.
 - `orders.payable_centavos = floor(exact_total_centavos / 100) * 100`
 - `subtotal_centavos` equals the sum of `order_items.line_total_centavos`.
+- `orders.customer_first_name`: required; trimmed non-empty; max 100 characters; at least 2 letters; no digits; only Unicode letters, spaces, periods, hyphens, and apostrophes (owner-confirmed 2026-12-27; ADR-009). Invalid values are rejected by server validation and a DB check constraint, never silently dropped.
 - **Money/refund state is derived, never stored on `orders`:**
   - `Unpaid`: no `payments` row exists.
   - `Paid`: a payment exists and no refunds exist.
@@ -78,7 +79,7 @@ erDiagram
 ### 4.3 Payment and discount
 
 - At most one `payments` row per order (`UNIQUE(order_id)`), amount must equal `orders.payable_centavos`, status is `manual_paid` only. Never label it verified.
-- At most one `discounts` row per order (`UNIQUE(order_id)`); type `senior_pwd`, rate `2000` basis points (20%), amount = 20% of `orders.subtotal_centavos`. Optional `id_type` (`senior`/`pwd`) and `id_number` may be stored on the discount row when provided; the discount applies even when both are omitted. They are never copied to `audit_logs`, reports, CSV exports, or logs.
+- At most one `discounts` row per order (`UNIQUE(order_id)`); type `senior_pwd`, rate `2000` basis points (20%), amount = 20% of `orders.subtotal_centavos`. Optional `id_type` (`senior`/`pwd`) and `id_number` may be stored on the discount row when provided; the discount applies even when both are omitted. `id_number` is blank → `NULL`, or exactly 19 characters in the format `RR-PPMM-BBB-NNNNNNN` (2 digits, `-`, 4 digits, `-`, 3 digits, `-`, 7 digits = 16 digits + 3 hyphens) for both Senior and PWD; no auto-strip or silent drop; enforced by server validation and a DB check constraint (owner-confirmed 2026-12-27; ADR-009). They are never copied to `audit_logs`, reports, CSV exports, or logs.
 - Payment, discount, and order-status writes are atomic and idempotent against duplicate submits.
 
 ### 4.4 Refunds and remakes
@@ -211,7 +212,7 @@ Indexes: `(entity_type, entity_id)`, `(created_at)`, `(actor_id)`. Append-only; 
 |---|---|---|
 | `id` | `uuid` | PK |
 | `idempotency_key` | `uuid` | Required, unique; client-generated per confirmation; duplicate submit returns the existing order |
-| `customer_first_name` | `text` | Required (`NOT NULL`, non-empty after trim, e.g. `CHECK (length(btrim(customer_first_name)) > 0)`); first name for order calling |
+| `customer_first_name` | `text` | Required (`NOT NULL`); trimmed non-empty; max 100 characters; at least 2 letters; no digits; only Unicode letters, spaces, periods, hyphens, and apostrophes; first name for order calling. Validated on the server and enforced by a DB check constraint (owner-confirmed 2026-12-27, ADR-009) |
 | `fulfillment_status` | `order_status` | Required, default `placed`: `placed`, `paid`, `preparing`, `ready`, `claimed`, `cancelled` |
 | `created_by` | `uuid` | Required FK → `users.id`, `RESTRICT` |
 | `subtotal_centavos` | `integer` | Required, `CHECK (subtotal_centavos >= 0)` |
@@ -292,10 +293,10 @@ Indexes: `(order_id)`, `(product_id)`, `(category_id)`. Old orders keep their sn
 | `applied_by` | `uuid` | Required FK → `users.id`, `RESTRICT` |
 | `applied_at` | `timestamptz` | Required, default `now()` |
 | `id_type` | `senior_pwd_id_type` | Nullable: `senior`, `pwd`; optional ID record-keeping when the ID is shown |
-| `id_number` | `text` | Nullable; optional Senior/PWD ID number; trimmed, non-empty when present, max length (e.g. 64); never copied to audit, reports, CSV, or logs |
+| `id_number` | `text` | Nullable; optional Senior/PWD ID number; after trimming outer whitespace, either `NULL`/blank or exactly 19 characters matching `^[0-9]{2}-[0-9]{4}-[0-9]{3}-[0-9]{7}$` (2-4-3-7 digits separated by hyphens) for both Senior and PWD; no auto-strip/silent drop; enforced by server validation and a DB check constraint (owner-confirmed 2026-12-27, ADR-009); never copied to audit, reports, CSV, or logs |
 
 - One discount per order (`UNIQUE(order_id)`); no stacking. Applied by Cashier/Manager/Owner after the ID check; Barista denied.
-- Senior/PWD ID type and number are optional (owner-approved 2026-12-25): the discount is applied with or without them; no ID image is captured. They are stored only on `discounts`, displayed only to roles allowed to view discounts (never to Barista), and excluded from `audit_logs`, reports, CSV exports, and application logs.
+- Senior/PWD ID type and number are optional (owner-approved 2026-12-25): the discount is applied with or without them; no ID image is captured. When an ID number is entered, it must match the exact 19-character `RR-PPMM-BBB-NNNNNNN` format for both Senior and PWD; an invalid value shows a clear error and blocks applying the discount until fixed or cleared (never silently dropped or auto-stripped) (owner-confirmed 2026-12-27, ADR-009). They are stored only on `discounts`, displayed only to roles allowed to view discounts (never to Barista), and excluded from `audit_logs`, reports, CSV exports, application logs, and error messages.
 - Discount + order totals + audit are written in one transaction.
 
 #### `refunds`
@@ -416,9 +417,9 @@ Only these access paths are known from the current requirements; revisit indexes
 | Negative stock policy | **Block** — `ingredients.current_quantity >= 0` and `stock_movements.quantity_after >= 0` |
 | Fractional stock quantities | **Whole integer units only** (pack, bottle, piece); no fractional quantities |
 | Stock reason list and count frequency | **Free-text reason** required for usage/out, adjustment, and physical count; optional for stock in. **No fixed count schedule**; Owner/Manager may record Physical Count anytime |
-| Senior/PWD ID record-keeping | **Optional capture (owner-approved 2026-12-25)** — nullable `id_type` (`senior`/`pwd`) + `id_number` on `discounts` only; discount applies with or without them; never in audit logs, reports, CSV, or logs |
+| Senior/PWD ID record-keeping | **Optional capture (owner-approved 2026-12-25); exact format confirmed 2026-12-27 (ADR-009)** — nullable `id_type` (`senior`/`pwd`) + `id_number` on `discounts` only; blank allowed; when present must be exactly 19 characters `RR-PPMM-BBB-NNNNNNN` (2-4-3-7 digits with hyphens) for both Senior and PWD; invalid rejected clearly with no auto-strip/silent drop; DB check constraint; never in audit logs, reports, CSV, or logs |
 | Partial-refund rounding and full-refund line allocation | Truncated discounted unit price per drink; refund that completes a full refund tops up to `orders.payable_centavos`; remainder on the last refund line |
-| First name required vs optional | **Required** — `orders.customer_first_name` NOT NULL, non-empty after trim |
+| First name required vs optional | **Required** — `orders.customer_first_name` NOT NULL; trimmed non-empty; max 100 characters; at least 2 letters; no digits; only Unicode letters, spaces, periods, hyphens, apostrophes; server validation + DB check constraint (owner-confirmed 2026-12-27, ADR-009) |
 | Remake quantity cap | Per-task `1..order_items.quantity`; no cumulative cap |
 | Who can record a remake; who marks Claimed; Manager menu edit | Remake recorder: **Cashier/Manager/Owner**; remake Done: **Barista/Owner**; Claimed: **Owner/Manager/Cashier**; Manager can **edit menu/prices** (server permission checks, not schema shape) |
 | Sales/stock retention duration | **Keep all records** in v1; no auto-delete or archive |

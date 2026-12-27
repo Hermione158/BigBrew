@@ -1,11 +1,11 @@
 # Payments, Discounts, and Refunds Specification
 
-- **Status:** Draft — content owner-confirmed 2026-12-22; Gate 2 updates owner-confirmed 2026-12-23; Gate 4 decisions owner-approved 2026-12-24; optional Senior/PWD ID capture approved 2026-12-25; document review pending
-- **Version:** 0.4
-- **Last updated:** 2026-12-25
+- **Status:** Draft — content owner-confirmed 2026-12-22; Gate 2 updates owner-confirmed 2026-12-23; Gate 4 decisions owner-approved 2026-12-24; optional Senior/PWD ID capture approved 2026-12-25; Senior/PWD ID number format and validation confirmed 2026-12-27; document review pending
+- **Version:** 0.5
+- **Last updated:** 2026-12-27
 - **Owner/reviewer:** Project owner
 - **Related requirements:** BB-FR-005, BB-FR-006, BB-FR-014, BB-FR-015; BB-NFR-002, BB-NFR-009
-- **Related ADRs:** ADR-002, ADR-004
+- **Related ADRs:** ADR-002, ADR-004, ADR-009
 
 ## 1. Purpose
 
@@ -54,6 +54,7 @@ Record cash and GCash payments honestly, apply the Senior/PWD discount correctly
 - **Invalid or reused screenshot:** the cashier is the only check in v1; the system cannot verify. Document this limitation.
 - **Wrong amount:** the cashier corrects the order before marking paid.
 - **Discount without a valid ID:** the cashier must not apply the discount.
+- **Invalid Senior/PWD ID number:** if the cashier enters an ID number that does not exactly match `RR-PPMM-BBB-NNNNNNN` (19 characters: 2-4-3-7 digits separated by hyphens), show a clear validation error and do not apply the discount; keep the entered value so it can be fixed or cleared, and never silently strip, reformat, or drop it. A blank ID number is still allowed and the discount still applies.
 - **Refund requested:** Manager/Owner approval required; cash only.
 - **Refund after Claimed:** allowed with Manager/Owner approval; record the refund against the affected drink.
 - **Remake requested:** record the remake; no money moves. It appears on the barista queue as Pending until marked Done.
@@ -78,6 +79,7 @@ Record cash and GCash payments honestly, apply the Senior/PWD discount correctly
 | BR-DISC-001 | Senior/PWD discount is 20% of the whole order, including paid add-ons | Owner | Approved |
 | BR-DISC-002 | The cashier applies the discount after checking the physical ID | Owner | Approved |
 | BR-DISC-003 | Senior/PWD ID type (`senior`/`pwd`) and ID number are optional on the discount; when provided they are stored only on `discounts` and never in audit logs, reports, CSV, or logs | Owner | Approved 2026-12-25 |
+| BR-DISC-004 | When an ID number is entered it must exactly match `RR-PPMM-BBB-NNNNNNN` (2 digits, `-`, 4 digits, `-`, 3 digits, `-`, 7 digits = 16 digits + 3 hyphens = 19 characters); same format for Senior and PWD; blank remains allowed. Invalid values show a clear error, block applying the discount, are not silently dropped or auto-stripped, and are rejected by server validation and a DB check constraint | Owner | Approved 2026-12-27; ADR-009 |
 
 ### 7.3 Money handling
 
@@ -118,11 +120,11 @@ Payable             ₱56.00
 ## 8. Data requirements
 
 - **Payment:** order, method (cash/GCash), amount, marked_by, marked_at, status.
-- **Discount:** order, type (Senior/PWD), rate (20%), amount, applied_by, applied_at; optional id_type (`senior`/`pwd`) and id_number (when the ID is shown).
+- **Discount:** order, type (Senior/PWD), rate (20%), amount, applied_by, applied_at; optional id_type (`senior`/`pwd`) and id_number (when the ID is shown). If non-blank, id_number must be exactly 19 characters in the `RR-PPMM-BBB-NNNNNNN` format (2-4-3-7 digits separated by hyphens) for both Senior and PWD; stored as `text`.
 - **Refund + RefundLine:** order, order item(s), quantity refunded, amount, reason, approved_by, created_at, method (cash).
 - **Remake:** order item, quantity, reason, status (Pending/Done), recorded_by, completed_by/at; stock effect is recorded manually as a stock movement, not auto-deducted.
 - **Money/refund state:** Unpaid, Paid, Partially Refunded, Refunded — derived from Payment and Refund records; does not overwrite fulfillment status.
-- **Validation:** refunded quantity ≤ ordered quantity; total refunds ≤ payable; discount only with a valid check; payment amount matches payable.
+- **Validation:** refunded quantity ≤ ordered quantity; total refunds ≤ payable; discount only with a valid check; payment amount matches payable; optional ID number blank or exact 19-character `RR-PPMM-BBB-NNNNNNN` format (invalid rejected clearly, no silent drop).
 - **Sensitive data:** no card data; optional Senior/PWD ID type/number stored only on `discounts`, never in audit logs, reports, CSV, or logs; no ID image.
 
 ## 9. Security and privacy
@@ -140,7 +142,7 @@ Payable             ₱56.00
 - Clear payment state: Unpaid, Paid (manual), Partially Refunded, Refunded.
 - Show which drinks are refunded; fully refunded orders leave the barista queue and cannot be marked Claimed.
 - Show the exact total, discount, truncation, and payable on one screen.
-- Discount confirmation offers optional ID type (Senior/PWD) and ID number fields; both can be left blank and never block applying the discount.
+- Discount confirmation offers optional ID type (Senior/PWD) and ID number fields; both can be left blank and never block applying the discount. When an ID number is entered, show the expected format (`RR-PPMM-BBB-NNNNNNN`, 19 characters) and an inline error if invalid; block applying until it is fixed or cleared, keep the entered value, and never strip/reformat it silently. The mobile input hint/keyboard should still allow typing the three hyphens. Error messages must not echo the entered ID number.
 - Large buttons for Cash and GCash.
 - Confirmation step before marking paid or approving a refund.
 
@@ -170,13 +172,16 @@ Payable             ₱56.00
 | AC-PAY-013 | 3 drinks × ₱31.00 with Senior/PWD (payable ₱74.00) | All three drinks are refunded | Two partial refunds are ₱24.00 each; the final refund is ₱26.00; total refunds = ₱74.00 | Draft |
 | AC-PAY-014 | A remake for an item with ordered quantity 2 | A second remake task of quantity 2 is recorded | Allowed (per-task cap only, no cumulative cap) | Draft |
 | AC-PAY-015 | A Senior/PWD discount | It is applied without ID type or number | The discount succeeds; ID fields stay empty | Draft |
-| AC-PAY-016 | A Senior/PWD discount with ID type and number | It is applied | The ID type/number is saved only on the discount; it does not appear in audit, reports, CSV, or logs | Draft |
+| AC-PAY-016 | A Senior/PWD discount with ID type and a valid-format ID number | It is applied | The ID type/number is saved only on the discount; it does not appear in audit, reports, CSV, or logs | Draft |
+| AC-PAY-017 | A Senior or PWD ID number in the exact `RR-PPMM-BBB-NNNNNNN` format | The discount is applied | Both Senior and PWD accept the same 19-character format; digits/hyphens are stored unchanged on `discounts` | Draft |
+| AC-PAY-018 | A blank ID number | The discount is applied | The discount succeeds; `id_number` stays null | Draft |
+| AC-PAY-019 | An invalid ID number (`asdasd`, `123-456`, digits-only without hyphens, wrong group lengths, spaces/symbols, or wrong length) | The cashier tries to apply the discount | A clear error is shown without echoing the ID number; the discount is not applied; no discount row/totals/audit changes are written; the field keeps the value so it can be fixed or cleared; direct DB insertion is rejected by the check constraint | Draft |
 
 ## 13. Test scenarios
 
 - Happy path: cash payment; GCash payment; Senior/PWD order.
 - Boundary: exact total already whole; exact total with .99; full refund; partial refund of one drink; refund one drink from a line with quantity > 1.
-- Invalid inputs: refund above payable; refunded quantity above ordered quantity; discount without ID; duplicate payment marking.
+- Invalid inputs: refund above payable; refunded quantity above ordered quantity; discount without ID; duplicate payment marking; invalid Senior/PWD ID numbers (letters, wrong hyphen grouping, digits-only without hyphens, missing/extra characters, internal spaces) rejected with a clear error and no silent drop; valid format accepted for both Senior and PWD; blank ID allowed.
 - Permission: cashier cannot refund; barista cannot see payments; manager cannot mark Preparing/Ready.
 - Failure: connection lost while marking paid; duplicate submit.
 - Refund after Claimed with Manager/Owner approval.
@@ -188,6 +193,7 @@ Payable             ₱56.00
 |---|---|---|---|
 | Net Sales definition | Question | Owner | Resolved 2026-12-24 — Gross Sales − Discounts − Truncation − Refunds |
 | Senior/PWD ID record-keeping | Question | Owner | Closed 2026-12-25 — optional ID type (`senior`/`pwd`) + number stored only on `discounts`; discount applies with or without them; never in audit logs, reports, CSV, or logs; no ID image |
+| Senior/PWD ID number format and validation | Question | Owner | Closed 2026-12-27 — same format for Senior and PWD: exactly 19 characters `RR-PPMM-BBB-NNNNNNN` (2-4-3-7 digits separated by hyphens); blank allowed; invalid rejected clearly with no auto-strip/silent drop; server validation + DB check constraint (ADR-009) |
 | Partial-refund rounding edge case | Question | Owner | Closed 2026-12-24 — truncated discounted price per drink; refund completing a full refund tops up to payable with remainder on the last refund line (BR-REF-010) |
 | Record-remake permission | Assumption | Owner | Confirmed 2026-12-24 — Cashier/Manager/Owner record; Barista/Owner mark Done |
 | Optional GCash reference capture | Question | Owner | Future improvement |

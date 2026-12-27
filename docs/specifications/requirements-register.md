@@ -1,7 +1,7 @@
 # BigBrew — Requirements Register
 
-- **Status:** Baseline v1 — owner-confirmed 2026-12-22; Gate 2 updates approved 2026-12-23; Gate 4 outputs reviewed and decisions approved 2026-12-24; price confirmation and optional Senior/PWD ID capture 2026-12-25; a few operational details still open
-- **Last updated:** 2026-12-25
+- **Status:** Baseline v1 — owner-confirmed 2026-12-22; Gate 2 updates approved 2026-12-23; Gate 4 outputs reviewed and decisions approved 2026-12-24; price confirmation and optional Senior/PWD ID capture 2026-12-25; Senior/PWD ID number format and customer first-name validation confirmed 2026-12-27; a few operational details still open
+- **Last updated:** 2026-12-27
 
 Statuses: `Approved`, `Under Review`, `Proposed`, `Deferred`, `Out of scope`. Use these IDs consistently in specifications, acceptance criteria, tests, and ADRs.
 
@@ -9,7 +9,7 @@ Statuses: `Approved`, `Under Review`, `Proposed`, `Deferred`, `Out of scope`. Us
 
 | ID | Requirement | Status | Acceptance criteria |
 |---|---|---|---|
-| BB-FR-001 | Create an order from the menu: category, flavor, size, sugar, Fruit Tea base, add-ons, first name, per-drink note, quantity | Approved | Given a valid selection, when the cashier confirms, then the order is saved as Placed with the correct line items. |
+| BB-FR-001 | Create an order from the menu: category, flavor, size, sugar, Fruit Tea base, add-ons, first name, per-drink note, quantity | Approved | Given a valid selection and first name (at least 2 letters, no digits, allowed name characters), when the cashier confirms, then the order is saved as Placed with the correct line items; invalid first names show a clear error and are not saved. |
 | BB-FR-002 | Menu and category management: Owner or Manager can add/edit flavors, prices, and availability | Approved | Given an Owner or Manager edit, when saved, then the menu reflects the change, old orders keep their original prices, and the change is audited. |
 | BB-FR-003 | Product options: 2 sizes, sugar 25/50/75/100, Fruit Tea tea/water, 8 paid add-ons, one included add-on per category | Approved | Given a Fruit Tea order, when no tea/water choice is made, then the order cannot be confirmed. |
 | BB-FR-004 | Price calculation: category + size; included add-on free; extra add-ons paid | Approved | Given a Milk Tea Grande with extra Pearl, then the price is ₱39 + ₱10. |
@@ -22,7 +22,7 @@ Statuses: `Approved`, `Under Review`, `Proposed`, `Deferred`, `Out of scope`. Us
 | BB-FR-011 | Reports: sales summary, top 5, peak times, top by category, low/out of stock, stock log | Approved | Given a period filter, then the report shows values consistent with the recorded orders and stock movements. |
 | BB-FR-012 | User accounts and role-based permissions: Owner, Manager, Cashier, Barista | Approved | Given a barista account, when accessing sales reports, then the server denies the request. |
 | BB-FR-013 | Customer-facing online ordering | Out of scope | Not in v1. |
-| BB-FR-014 | Senior/PWD 20% discount on the whole order, including add-ons | Approved | Given a valid Senior/PWD ID, when the cashier applies the discount, then 20% is deducted from the whole order and the discount is audited. |
+| BB-FR-014 | Senior/PWD 20% discount on the whole order, including add-ons | Approved | Given a valid Senior/PWD ID, when the cashier applies the discount, then 20% is deducted from the whole order and the discount is audited; blank ID number still allows the discount, and an entered ID number must match the exact `RR-PPMM-BBB-NNNNNNN` format. |
 | BB-FR-015 | Refund and remake: per drink; remake default; cash refund exceptional; remake task Pending → Done on barista queue; refunds after Claimed allowed with Manager/Owner approval | Approved | Given a wrong flavor, when the cashier records a remake, then no money moves and a Pending remake task is shown to the barista. |
 | BB-FR-016 | Fulfillment status: Placed → Paid → Preparing → Ready → Claimed; Cancelled (before payment). Money/refund state is derived separately: Unpaid, Paid, Partially Refunded, Refunded | Approved | Given a paid order, when the barista marks Ready, then the cashier can mark Claimed. A full refund does not overwrite fulfillment history. |
 | BB-FR-017 | Barista queue on the barista's own phone | Approved | Given a paid order or a Pending remake task, then it appears in the barista queue; the Barista or Owner can mark Preparing/Ready and remake Done. |
@@ -53,12 +53,14 @@ Statuses: `Approved`, `Under Review`, `Proposed`, `Deferred`, `Out of scope`. Us
 | BR-MENU-002 | Each category includes one free add-on; extra add-ons are paid | Owner | Approved |
 | BR-MENU-003 | Sugar levels are 25/50/75/100; ice is a free-text note per drink | Owner | Approved |
 | BR-MENU-004 | Fruit Tea requires a Tea-Based or Water-Based choice | Owner | Approved |
+| BR-MENU-009 | Customer first name: required, trimmed non-empty, max 100 characters, at least 2 letters, no digits; Unicode letters (including `ñ`), spaces, periods, hyphens, and apostrophes only; invalid rejected clearly, never silently dropped; server + DB check | Owner | Approved 2026-12-27; ADR-009 |
 | BR-PAY-001 | Payment methods are Cash and GCash (static QR); no gateway in v1 | Owner | Approved |
 | BR-PAY-002 | The cashier visually checks the GCash screenshot; no server verification | Owner | Approved |
 | BR-PAY-003 | Payment happens before the barista prepares the drink | Owner | Approved |
 | BR-DISC-001 | Senior/PWD discount is 20% of the whole order, including paid add-ons | Owner | Approved |
 | BR-DISC-002 | The cashier applies the discount after checking the physical ID | Owner | Approved |
 | BR-DISC-003 | Senior/PWD ID type (`senior`/`pwd`) and ID number are optional on the discount; stored only on `discounts`, never in audit logs, reports, CSV, or logs | Owner | Approved 2026-12-25 |
+| BR-DISC-004 | Entered Senior/PWD ID number must exactly match `RR-PPMM-BBB-NNNNNNN` (2-4-3-7 digits separated by hyphens; 19 characters total) for both Senior and PWD; blank allowed; invalid rejected clearly with no auto-strip/silent drop; server + DB check | Owner | Approved 2026-12-27; ADR-009 |
 | BR-MONEY-001 | Compute in integer centavos; apply the discount first, then truncate the final total | Owner | Approved |
 | BR-MONEY-002 | Truncation applies to all payment methods, on the grand total | Owner | Approved |
 | BR-REF-001 | Refunds are per drink (unit), even when a line has quantity > 1, not automatically the whole order | Owner | Approved 2026-12-23 |
@@ -104,10 +106,10 @@ Statuses: `Approved`, `Under Review`, `Proposed`, `Deferred`, `Out of scope`. Us
 | All modules (stack/hosting) | `docs/PLAN.md` | ADR-006 |
 | All modules (auth, DB access, data integrity) | `data-model.md`, `security.md`, `ux-flows.md`, `test-strategy.md` | ADR-007 |
 | Gate 4 review decisions (2026-12-24) | `data-model.md`, `security.md`, `ux-flows.md`, `test-strategy.md`, module specs | ADR-004 amendment, ADR-007 |
+| Order input validation (2026-12-27) | `data-model.md`, `menu-and-ordering.md`, `payments-discounts-refunds.md`, `ux-flows.md`, `security.md`, `test-strategy.md` | ADR-004 amendment, ADR-009 |
 
 ## Still open
 
-- "Red Velvet" spelling and "Crush Oreo" add-on confirmation.
 - Report priority order.
 - Backup restore procedure write-up and drill (before go-live).
 
@@ -116,3 +118,5 @@ Resolved 2026-12-24: Gate 4 outputs reviewed; stock reasons (free text), count f
 Resolved 2026-12-25: prices on the owner-provided list are the confirmed current baseline (only HotBrew product/flavor names follow the printed board as instructed); optional Senior/PWD ID type + number capture on `discounts` only (discount applies with or without them; never in audit logs, reports, CSV, or logs).
 
 Resolved 2026-12-26: "Red Velvet" is the correct spelling; Crush Oreo is still current; Whipped Cream is included-only for Praf (ADR-008).
+
+Resolved 2026-12-27: Senior/PWD ID number (both Senior and PWD) is optional; blank allowed; when entered it must exactly match `RR-PPMM-BBB-NNNNNNN` (2-4-3-7 digits separated by hyphens, 19 characters); invalid rejected clearly with no auto-strip/silent drop; server validation + DB check constraint. Customer first name: required, max 100 characters, at least 2 letters, no digits, allowed Unicode letters/spaces/period/hyphen/apostrophe; invalid rejected clearly and never silently dropped; server + DB check (ADR-009).

@@ -4,7 +4,7 @@
 - **Date:** 2026-12-22
 - **Decision owner:** Project owner
 - **Related requirements/specifications:** BB-DEC-011, BB-DEC-012, BB-DEC-015; BB-FR-004, BB-FR-014, BB-FR-015; BB-NFR-009; `docs/specifications/payments-discounts-refunds.md`
-- **Supersedes / superseded by:** N/A (amended by Gate 2 decisions on 2026-12-23: per-drink refunds, refunds after Claimed, remake task on the barista queue; amended by Gate 4 review 2026-12-24: refund allocation rounding rule; amended 2026-12-25: optional Senior/PWD ID type and number capture on `discounts`; see `docs/PLAN.md` and `docs/specifications/payments-discounts-refunds.md`)
+- **Supersedes / superseded by:** N/A (amended by Gate 2 decisions on 2026-12-23: per-drink refunds, refunds after Claimed, remake task on the barista queue; amended by Gate 4 review 2026-12-24: refund allocation rounding rule; amended 2026-12-25: optional Senior/PWD ID type and number capture on `discounts`; amended 2026-12-27: exact Senior/PWD ID number format and validation, see ADR-009; see `docs/PLAN.md` and `docs/specifications/payments-discounts-refunds.md`)
 
 ## 1. Context
 
@@ -72,6 +72,14 @@ Refund/remake rules:
 - Optional `discounts.id_type` (`senior`/`pwd`) and `discounts.id_number` record the ID when shown: trimmed, non-empty when present, max length (e.g. 64); no ID image is captured.
 - ID type and number are stored only on `discounts`; they are excluded from `audit_logs`, reports, CSV exports, application logs, and error messages, and are not shown to Barista.
 
+### 2026-12-27 amendment — Senior/PWD ID number format (owner-approved)
+
+- Supersedes the 2026-12-25 generic "trimmed, non-empty when present, max length (e.g. 64)" rule for `discounts.id_number`.
+- The ID number remains optional: blank/whitespace-only becomes `NULL` and the discount still applies.
+- When present, after trimming outer whitespace the ID number must be exactly 19 characters in the format `RR-PPMM-BBB-NNNNNNN` — 2 digits, `-`, 4 digits, `-`, 3 digits, `-`, 7 digits (`^[0-9]{2}-[0-9]{4}-[0-9]{3}-[0-9]{7}$`), 16 digits + 3 hyphens. Both Senior Citizen and PWD IDs use the same format.
+- Invalid values are rejected with a clear error; the value is not auto-stripped, auto-formatted, or silently dropped. Validate on the server, enforce with a PostgreSQL check constraint, and test direct database rejection.
+- The ID number stays excluded from audit logs, reports, CSV exports, application logs, and error messages, and is not shown to Barista. See ADR-009.
+
 ## 5. Consequences
 
 - Positive consequences: exact money handling; matches the practice; reports reconcile; refunds are controlled.
@@ -83,7 +91,7 @@ Refund/remake rules:
 - Audit who applied a discount and who approved a refund.
 - Manager-only refund permission.
 - No payment secrets or card data.
-- Optional Senior/PWD ID type/number: stored only on `discounts`; never in audit logs, reports, CSV exports, or logs; no ID image. (Added 2026-12-25.)
+- Optional Senior/PWD ID type/number: stored only on `discounts`; never in audit logs, reports, CSV exports, or logs; no ID image. (Added 2026-12-25.) ID number validated to the 19-character `RR-PPMM-BBB-NNNNNNN` format when present, with a DB check constraint; no auto-strip or silent drop. (Amended 2026-12-27, ADR-009.)
 - Refund records must include amount, reason, approver, and timestamp.
 
 ## 7. Approval

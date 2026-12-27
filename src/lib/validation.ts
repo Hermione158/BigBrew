@@ -1,9 +1,10 @@
 import { z } from 'zod';
 import { DRINK_SIZES, parsePesosToCentavos, PRODUCT_SUBGROUPS } from './menu/shared';
 import {
+  DISCOUNT_ID_NUMBER_FORMAT_HINT,
+  DISCOUNT_ID_NUMBER_LENGTH,
   DISCOUNT_ID_TYPES,
   FRUIT_TEA_BASES,
-  MAX_DISCOUNT_ID_NUMBER_LENGTH,
   MAX_LINE_ITEMS,
   MAX_LINE_QUANTITY,
   MAX_NOTE_LENGTH,
@@ -33,17 +34,40 @@ export const setPasswordSchema = z
     path: ['confirmPassword'],
   });
 
+const NAME_CHARACTERS = /^[\p{L}\p{M} .'-]+$/u;
+const CUSTOMER_NAME_CHARACTERS = /^[\p{L} .'-]+$/u;
+const hasTwoLetters = (value: string) => (value.match(/\p{L}/gu) ?? []).length >= 2;
+
 // First names can be short (e.g. "MJ", "Ed", "Jo"), but must be real letters, not digits or symbols.
 export const nameSchema = z
   .string()
   .trim()
   .min(1, 'Enter the staff name.')
   .max(100, 'Name is too long.')
+  .regex(NAME_CHARACTERS, 'Name can only contain letters, spaces, periods, hyphens, and apostrophes.')
+  .refine(hasTwoLetters, 'Enter a real name (at least 2 letters, no numbers).');
+
+// ADR-009: customer first name after trimming (at least 2 letters, no digits, max 100 chars).
+export const customerFirstNameSchema = z
+  .string()
+  .trim()
+  .min(1, "Enter the customer's first name.")
+  .max(100, 'First name must be 100 characters or fewer.')
   .regex(
-    /^[\p{L}\p{M} .'-]+$/u,
-    'Name can only contain letters, spaces, periods, hyphens, and apostrophes.',
+    CUSTOMER_NAME_CHARACTERS,
+    'First name can only contain letters, spaces, periods, hyphens, and apostrophes (no numbers).',
   )
-  .refine((value) => (value.match(/\p{L}/gu) ?? []).length >= 2, 'Enter a real name (at least 2 letters, no numbers).');
+  .refine(hasTwoLetters, 'First name must contain at least 2 letters.');
+
+// ADR-009: optional; blank becomes null, otherwise exact 19-char RR-PPMM-BBB-NNNNNNN. Error never echoes the value.
+export const discountIdNumberSchema = z
+  .string()
+  .trim()
+  .refine((value) => value === '' || /^[0-9]{2}-[0-9]{4}-[0-9]{3}-[0-9]{7}$/.test(value), {
+    message: `Enter the ID number in the format ${DISCOUNT_ID_NUMBER_FORMAT_HINT} (${DISCOUNT_ID_NUMBER_LENGTH} characters, including hyphens), or leave it blank.`,
+  })
+  .optional()
+  .transform((value) => (value ? value : null));
 
 export const createStaffSchema = z.object({
   name: nameSchema,
@@ -179,11 +203,7 @@ export const orderItemInputSchema = z.object({
 
 export const createOrderSchema = z.object({
   idempotencyKey: z.uuid(),
-  customerFirstName: z
-    .string()
-    .trim()
-    .min(1, "Enter the customer's first name.")
-    .max(100, 'Name is too long.'),
+  customerFirstName: customerFirstNameSchema,
   items: z
     .array(orderItemInputSchema)
     .min(1, 'Add at least one drink.')
@@ -201,15 +221,7 @@ export const applyDiscountSchema = z.strictObject({
     .union([z.enum(DISCOUNT_ID_TYPES), z.literal('')])
     .optional()
     .transform((value) => (value ? value : null)),
-  idNumber: z
-    .string()
-    .trim()
-    .max(
-      MAX_DISCOUNT_ID_NUMBER_LENGTH,
-      `ID number must be ${MAX_DISCOUNT_ID_NUMBER_LENGTH} characters or fewer.`,
-    )
-    .optional()
-    .transform((value) => (value ? value : null)),
+  idNumber: discountIdNumberSchema,
 });
 
 export const markOrderPaidSchema = z.strictObject({

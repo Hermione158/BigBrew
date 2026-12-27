@@ -29,6 +29,13 @@
       "when": 1798289269490,
       "tag": "0003_discounts_payments",
       "breakpoints": true
+    },
+    {
+      "idx": 4,
+      "version": "7",
+      "when": 1798370581727,
+      "tag": "0004_validation_hardening",
+      "breakpoints": true
     }
   ]
 }

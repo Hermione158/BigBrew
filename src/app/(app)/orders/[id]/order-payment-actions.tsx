@@ -4,11 +4,13 @@ import { useRouter } from 'next/navigation';
 import { useState, useTransition } from 'react';
 import { formatPesos } from '@/lib/menu/shared';
 import {
-  MAX_DISCOUNT_ID_NUMBER_LENGTH,
+  DISCOUNT_ID_NUMBER_FORMAT_HINT,
+  DISCOUNT_ID_NUMBER_LENGTH,
   PAYMENT_METHOD_LABELS,
   type DiscountIdType,
   type PaymentMethod,
 } from '@/lib/ordering/shared';
+import { discountIdNumberSchema, firstIssue } from '@/lib/validation';
 import { applyDiscount, markOrderPaid } from '../actions';
 
 const inputClass = 'w-full min-h-11 rounded-lg border border-stone-300 bg-white px-3 py-2 text-base';
@@ -18,14 +20,25 @@ export function DiscountAction({ orderId }: { orderId: string }) {
   const [open, setOpen] = useState(false);
   const [idType, setIdType] = useState<'' | DiscountIdType>('');
   const [idNumber, setIdNumber] = useState('');
+  const [idNumberError, setIdNumberError] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [pending, startTransition] = useTransition();
 
   function confirm() {
     setError(null);
+    const parsedIdNumber = discountIdNumberSchema.safeParse(idNumber);
+    if (!parsedIdNumber.success) {
+      setIdNumberError(firstIssue(parsedIdNumber.error));
+      return;
+    }
+    setIdNumberError(null);
     startTransition(async () => {
       try {
-        const result = await applyDiscount({ orderId, idType, idNumber });
+        const result = await applyDiscount({
+          orderId,
+          idType,
+          idNumber: parsedIdNumber.data ?? '',
+        });
         if (result.error) {
           setError(result.error);
           router.refresh();
@@ -84,15 +97,37 @@ export function DiscountAction({ orderId }: { orderId: string }) {
         </label>
         <input
           id="discount-id-number"
+          type="text"
           value={idNumber}
-          onChange={(event) => setIdNumber(event.target.value)}
-          maxLength={MAX_DISCOUNT_ID_NUMBER_LENGTH}
+          onChange={(event) => {
+            const value = event.target.value;
+            setIdNumber(value);
+            if (value.trim() === '') {
+              setIdNumberError(null);
+              return;
+            }
+            const parsed = discountIdNumberSchema.safeParse(value);
+            setIdNumberError(parsed.success ? null : firstIssue(parsed.error));
+          }}
+          inputMode="text"
           autoComplete="off"
+          autoCapitalize="off"
+          spellCheck={false}
+          aria-invalid={idNumberError ? true : undefined}
+          aria-describedby={idNumberError ? 'discount-id-number-error' : 'discount-id-number-help'}
           className={inputClass}
         />
-        <p className="mt-1 text-xs text-stone-600">
-          Stored on the discount only. Never shown in reports or exports.
-        </p>
+        {idNumberError ? (
+          <p id="discount-id-number-error" role="alert" className="mt-1 text-sm text-red-800">
+            {idNumberError}
+          </p>
+        ) : (
+          <p id="discount-id-number-help" className="mt-1 text-xs text-stone-600">
+            Format: {DISCOUNT_ID_NUMBER_FORMAT_HINT} ({DISCOUNT_ID_NUMBER_LENGTH} characters,
+            including hyphens; for example 12-3456-789-0123456). Stored on the discount only.
+            Never shown in reports or exports.
+          </p>
+        )}
       </div>
       {error ? (
         <p role="alert" className="rounded-lg bg-red-50 px-3 py-2 text-sm text-red-800">

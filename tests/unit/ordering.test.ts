@@ -141,26 +141,60 @@ describe('discount and manual payment input validation', () => {
     const filled = applyDiscountSchema.safeParse({
       orderId,
       idType: 'senior',
-      idNumber: '  TEST-ID-123  ',
+      idNumber: '  12-3456-789-0123456  ',
     });
     expect(filled.success).toBe(true);
     if (filled.success) {
       expect(filled.data.idType).toBe('senior');
-      expect(filled.data.idNumber).toBe('TEST-ID-123');
+      expect(filled.data.idNumber).toBe('12-3456-789-0123456');
     }
+
+    const pwd = applyDiscountSchema.safeParse({
+      orderId,
+      idType: 'pwd',
+      idNumber: '12-3456-789-0123456',
+    });
+    expect(pwd.success).toBe(true);
+    if (pwd.success) expect(pwd.data.idType).toBe('pwd');
+  });
+
+  it('rejects invalid ID number formats clearly without echoing the value', () => {
+    for (const idNumber of [
+      'asdasd',
+      'A',
+      '123-456',
+      '1234567890123456',
+      '12-3456-789-012345',
+      '12-3456-789-01234567',
+      '12-3456-789-0123456 x',
+      '1-3456-789-0123456',
+      '12-345-789-0123456',
+      '12-3456-78-0123456',
+      '12-3456-789-012345',
+      '12 3456 789 0123456',
+      '12/3456/789/0123456',
+      '12-3456-789-012345a',
+    ]) {
+      const parsed = applyDiscountSchema.safeParse({ orderId, idNumber });
+      expect(parsed.success, idNumber).toBe(false);
+      if (!parsed.success) {
+        expect(parsed.error.issues[0].message).not.toContain(idNumber.trim());
+      }
+    }
+    // Whitespace-only is still blank (allowed), not rejected.
+    expect(applyDiscountSchema.safeParse({ orderId, idNumber: '   ' }).success).toBe(true);
   });
 
   it('rejects invalid ID fields, bad ids, and client-supplied amounts', () => {
     for (const input of [
       { orderId, idType: 'vip' },
-      { orderId, idNumber: 'x'.repeat(65) },
+      { orderId, idNumber: 'x'.repeat(19) },
       { orderId: 'not-a-uuid' },
       { orderId, amountCentavos: 100 },
       { orderId, discountCentavos: 100 },
     ]) {
       expect(applyDiscountSchema.safeParse(input).success, JSON.stringify(input)).toBe(false);
     }
-    expect(applyDiscountSchema.safeParse({ orderId, idNumber: 'x'.repeat(64) }).success).toBe(true);
   });
 
   it('accepts only Cash/GCash and rejects client-supplied payment amounts', () => {
@@ -210,6 +244,36 @@ describe('order creation input validation', () => {
       expect(blank.data.customerFirstName).toBe('Maria');
       expect(blank.data.items[0].fruitTeaBase).toBeNull();
       expect(blank.data.items[0].note).toBeNull();
+    }
+  });
+
+  it('accepts valid first names with Unicode and punctuation', () => {
+    for (const customerFirstName of ['Jo', 'MJ', 'Maria', 'Jo-Ann', 'Ma. Cristina', "D'Angelo", 'Peña']) {
+      expect(
+        createOrderSchema.safeParse({ ...validOrder, customerFirstName }).success,
+        customerFirstName,
+      ).toBe(true);
+    }
+  });
+
+  it('rejects invalid first names (single letter, digits, symbols, over 100 chars)', () => {
+    for (const customerFirstName of [
+      '',
+      '   ',
+      'A',
+      '1',
+      '123',
+      'Juan123',
+      '@@',
+      'A'.repeat(101),
+      'Jo@Ann',
+      'Jo_Ann',
+      'Jo\nAnn',
+    ]) {
+      expect(
+        createOrderSchema.safeParse({ ...validOrder, customerFirstName }).success,
+        customerFirstName,
+      ).toBe(false);
     }
   });
 

@@ -1,11 +1,11 @@
 # Mobile-First UX Flows and Wireframes
 
-- **Status:** Reviewed — Gate 4 owner review complete 2026-12-24; price confirmation and optional Senior/PWD ID capture 2026-12-25; no UI code yet
-- **Version:** 0.3
-- **Last updated:** 2026-12-25
+- **Status:** Reviewed — Gate 4 owner review complete 2026-12-24; price confirmation and optional Senior/PWD ID capture 2026-12-25; Senior/PWD ID number format and customer first-name validation confirmed 2026-12-27; implementation follows slices 1–4
+- **Version:** 0.4
+- **Last updated:** 2026-12-27
 - **Owner/reviewer:** Project owner
 - **Related requirements:** BB-FR-001..005, 009..012, 014..019; BB-NFR-003..005, 007..010
-- **Related ADRs:** ADR-006, ADR-007
+- **Related ADRs:** ADR-006, ADR-007, ADR-009
 
 ## 1. Purpose and design principles
 
@@ -76,7 +76,7 @@ Resolved (see `security.md`): minimum 8-character password (no forced rotation);
 
 **Roles:** Owner, Manager, Cashier. **Trigger:** "New Order".
 
-1. **Customer first name** (required): asked **once** for the order at the start of the order (or at the top of the order review); never repeated per drink.
+1. **Customer first name** (required): asked **once** for the order at the start of the order (or at the top of the order review); never repeated per drink. After trimming outer whitespace it must be at least 2 letters, contain no digits, be at most 100 characters, and use only Unicode letters (including `ñ`), spaces, periods, hyphens, and apostrophes (owner-confirmed 2026-12-27; ADR-009). Show brief helper text and an inline error for invalid input (for example `A`, `123`, `Juan123`); block Confirm, keep the entered value, and never silently change/drop it.
 2. **Category grid** (5 large buttons) → pick category (inactive hidden).
 3. **Flavor list** for that category (search optional later); unavailable/inactive flavor disabled and not selectable. For Praf, flavors are separated into two labeled groups — **Cream-Based first, then Coffee-Based** (owner-confirmed 2026-12-26).
 4. **Drink options** screen:
@@ -142,7 +142,7 @@ Wireframe — order review:
 +----------------------------------+
 ```
 
-Notes: price and total examples above follow the owner-confirmed price list (confirmed baseline 2026-12-25); the server is the source of truth. First name is required and asked once per order. Whipped Cream is included-only for Praf (never a paid extra); confirmed 2026-12-26 in `menu-and-ordering.md` and ADR-008.
+Notes: price and total examples above follow the owner-confirmed price list (confirmed baseline 2026-12-25); the server is the source of truth. First name is required and asked once per order; validation follows `menu-and-ordering.md` BR-MENU-009 and ADR-009 (2026-12-27). Whipped Cream is included-only for Praf (never a paid extra); confirmed 2026-12-26 in `menu-and-ordering.md` and ADR-008.
 
 ## 6. Flow C — Discount and manual payment
 
@@ -150,8 +150,8 @@ Notes: price and total examples above follow the owner-confirmed price list (con
 
 1. Order shows exact total, discount, truncation, and payable separately.
 2. **Apply Senior/PWD discount** (only when no discount exists):
-   - Confirmation sheet: "Check the physical Senior/PWD ID first. 20% off the whole order." Optional fields: ID type (Senior/PWD) and ID number — both can be left blank; the discount applies either way. No ID image is captured, and the ID number is not shown in reports or exports.
-   - Confirm → server saves the optional ID type/number on the discount only (never in audit logs), recalculates discount, exact total, truncation, payable and audits the actor.
+   - Confirmation sheet: "Check the physical Senior/PWD ID first. 20% off the whole order." Optional fields: ID type (Senior/PWD) and ID number — both can be left blank; the discount applies either way. If an ID number is entered, show helper text with the expected format `RR-PPMM-BBB-NNNNNNN` (19 characters: 2-4-3-7 digits separated by hyphens; same for Senior and PWD). Invalid input shows a clear inline error (without echoing the ID number), blocks applying the discount, and keeps the value so it can be fixed or cleared; it is never silently stripped, reformatted, or dropped. No ID image is captured, and the ID number is not shown in reports or exports.
+   - Confirm → server validates the input and saves the optional ID type/number on the discount only (never in audit logs), recalculates discount, exact total, truncation, payable and audits the actor. An invalid ID number is rejected on the server as well as in the form; a blank ID number still allows the discount.
    - After applying: show `Senior/PWD −20%` and who applied it; button changes to disabled "Discount applied". No stacking. The order screen shows the recorded ID type/number only to roles allowed to view discounts (never Barista).
 3. **Mark paid**:
    - Choose payment method: **Cash** or **GCash** (two large buttons).
@@ -348,6 +348,7 @@ Wireframe — mobile report card:
 - No UI component library or icon dependency added unless approved; plain Tailwind components first.
 - **Resolved UX items (2026-12-24):** UI language = English only; first name required and asked once per order; Manager can edit menu/prices; Claimed marked by Owner/Manager/Cashier; remake recorded by Cashier/Manager/Owner; stock reasons = free text; negative stock blocked with clear error; Net Sales = Gross − Discounts − Truncation − Refunds; Top 5 = top 5 in the selected period; refund preview follows the per-drink truncation + last-line remainder rule; account creation/reset = Owner temporary password + forced change.
 - **Resolved UX items (2026-12-25):** menu prices/data follow the owner-confirmed list (server is source of truth); discount confirmation offers optional ID type (Senior/PWD) and ID number fields that never block the discount and are excluded from audit logs, reports, CSV, and logs.
+- **Resolved UX items (2026-12-27):** customer first name validates after trim (at least 2 letters, no digits, max 100, allowed Unicode letters/spaces/period/hyphen/apostrophe) with a clear inline error and no silent change; optional ID number validates to the exact 19-character `RR-PPMM-BBB-NNNNNNN` format for both Senior and PWD with a clear error and no silent strip/drop; blank ID number still allows the discount. Implementation follow-up: confirm the mobile ID input hint/keyboard allows typing hyphens (a strict numeric keypad may not expose `-`).
 - **Remaining open UX items:** none.
 - No visual or accessibility QA has been run yet; browser verification starts with implementation.
 

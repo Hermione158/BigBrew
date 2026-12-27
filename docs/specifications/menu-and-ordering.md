@@ -1,11 +1,11 @@
 # Menu and Ordering Specification
 
-- **Status:** Draft — content owner-confirmed 2026-12-22; Gate 2 updates owner-confirmed 2026-12-23; Gate 4 decisions owner-approved 2026-12-24; price provenance and optional Senior/PWD ID capture confirmed 2026-12-25; Red Velvet spelling, Crush Oreo, and included-only Whipped Cream confirmed 2026-12-26; document review pending
-- **Version:** 0.5
-- **Last updated:** 2026-12-26
+- **Status:** Draft — content owner-confirmed 2026-12-22; Gate 2 updates owner-confirmed 2026-12-23; Gate 4 decisions owner-approved 2026-12-24; price provenance and optional Senior/PWD ID capture confirmed 2026-12-25; Red Velvet spelling, Crush Oreo, and included-only Whipped Cream confirmed 2026-12-26; customer first-name validation rules confirmed 2026-12-27; document review pending
+- **Version:** 0.6
+- **Last updated:** 2026-12-27
 - **Owner/reviewer:** Project owner
 - **Related requirements:** BB-FR-001, BB-FR-002, BB-FR-003, BB-FR-004, BB-FR-010, BB-FR-016, BB-FR-017
-- **Related ADRs:** ADR-001, ADR-004, ADR-008
+- **Related ADRs:** ADR-001, ADR-004, ADR-008, ADR-009
 
 ## 1. Purpose
 
@@ -42,7 +42,7 @@ Let the cashier build an order from the real BigBrew menu, calculate the correct
 
 ## 5. Main workflow
 
-1. Cashier enters the customer's first name once for the order (required; non-empty after trim).
+1. Cashier enters the customer's first name once for the order: required; after trimming outer whitespace, at least 2 letters, no digits, max 100 characters, and only Unicode letters (including `ñ`), spaces, periods, hyphens, and apostrophes are allowed (owner-confirmed 2026-12-27; ADR-009).
 2. Cashier selects a category.
 3. Cashier selects a flavor. For Praf, flavors are shown in two separate groups — **Cream-Based first, then Coffee-Based** (owner-confirmed 2026-12-26).
 4. Cashier selects a size (Medio or Grande).
@@ -63,6 +63,7 @@ Let the cashier build an order from the real BigBrew menu, calculate the correct
 
 - **Unavailable flavor:** the item is disabled and cannot be added to an order.
 - **Missing required field:** first name, size, sugar, or Fruit Tea base — the order cannot be confirmed.
+- **Invalid first name:** a single-letter name (`A`), digits (`1`, `123`, `Juan123`), or symbols other than the allowed spaces/period/hyphen/apostrophe — show a clear validation error and block confirmation; never silently change or drop the entered value.
 - **Connection lost:** show a clear error; keep the current cart in memory; do not silently submit or lose it.
 - **Duplicate confirmation:** prevent double submission of the same order.
 - **Price changed by the owner:** existing orders keep their original prices.
@@ -129,6 +130,7 @@ The included add-on for a category is free. Any additional add-on is charged at 
 | BR-MENU-006 | Quantity per line item, minimum 1 | Assumption | Confirm |
 | BR-MENU-007 | A product is identified by category + flavor, not flavor name alone | Design | Same names exist in different categories |
 | BR-MENU-008 | Owner and Manager can manage the menu, prices, and availability | Owner | Confirmed 2026-12-24 |
+| BR-MENU-009 | Customer first name: required, trimmed non-empty, max 100 characters, at least 2 letters, no digits; allowed characters are Unicode letters (including `ñ`), spaces, periods, hyphens, and apostrophes. Invalid input shows a clear error, is not silently changed/dropped, blocks confirmation, and is rejected by the server and a DB check constraint | Owner | Confirmed 2026-12-27; ADR-009 |
 | BR-ORD-001 | Statuses: Placed → Paid → Preparing → Ready → Claimed; Cancelled | Owner | Approved |
 | BR-ORD-002 | Payment happens before preparation | Owner | Approved |
 | BR-ORD-003 | Barista and Owner mark Preparing/Ready; Manager and Cashier cannot. Owner, Manager, or Cashier mark Claimed | Owner | Preparing/Ready approved 2026-12-23; Claimed confirmed 2026-12-24 |
@@ -145,7 +147,7 @@ The included add-on for a category is free. Any additional add-on is charged at 
 - **OrderItem:** product, category, size, sugar, Fruit Tea base, per-drink ice/order note, quantity, unit price, line total.
 - **ItemAddOn:** add-on, included (free) or paid, price.
 - **Remake:** order item, quantity, reason, status (Pending/Done), recorded_by, completed_by/at; appears on the barista queue.
-- **Validation:** required first name (non-empty after trim), size, sugar, Fruit Tea base; quantity ≥ 1; unavailable items blocked; prices copied at order time.
+- **Validation:** required first name (trimmed non-empty; max 100 characters; at least 2 letters; no digits; only Unicode letters, spaces, periods, hyphens, apostrophes), size, sugar, Fruit Tea base; quantity ≥ 1; unavailable items blocked; prices copied at order time.
 - **Retention:** keep all sales records in v1; no auto-delete or archive (exports and backups serve as archive).
 - **Sensitive data:** first name only; no customer accounts.
 
@@ -184,12 +186,14 @@ The included add-on for a category is free. Any additional add-on is charged at 
 | AC-MENU-008 | Two line items | The cashier reviews the total | The total equals the sum of line items before discount | Draft |
 | AC-MENU-009 | A price change by the owner | An old order is viewed | The old order keeps its original price | Draft |
 | AC-MENU-010 | A barista account | It requests sales data | The server denies the request | Draft |
+| AC-MENU-011 | A first name of `A`, `123`, or `Juan123` | The cashier tries to confirm the order | A clear validation error is shown; the order is not created; the value is not silently changed or dropped | Draft |
+| AC-MENU-012 | First names `Jo`, `MJ`, `Jo-Ann`, `Ma. Cristina`, `D'Angelo`, or `Peña` | The order is confirmed | The order is accepted because each has at least 2 letters, no digits, and only allowed characters | Draft |
 
 ## 14. Test scenarios
 
 - Happy path: 3 drinks with different categories, sizes, sugars, and add-ons.
-- Boundary: quantity 1 and a large quantity; all sugar levels; both sizes; every category.
-- Invalid inputs: missing size, missing sugar, missing Fruit Tea base, unavailable item.
+- Boundary: quantity 1 and a large quantity; all sugar levels; both sizes; every category; valid first-name examples with spaces, hyphen, apostrophe, period, and Unicode (`ñ`), and max length 100.
+- Invalid inputs: missing size, missing sugar, missing Fruit Tea base, unavailable item; single-letter first name, digits in first name, punctuation-only/blank first name, over-length first name (rejected on client/server and direct DB write).
 - Permission: barista blocked from prices and reports; cashier blocked from refund approval.
 - Failure: connection lost during order building; duplicate confirm.
 
@@ -200,6 +204,7 @@ The included add-on for a category is free. Any additional add-on is charged at 
 | Current price list | Question | Owner | Closed 2026-12-25 — prices on this list are the confirmed current baseline; Owner/Manager can still edit prices in the system; old orders keep snapshots |
 | Quantity per line item | Assumption | Owner | Confirm |
 | First name required or optional | Question | Owner | Closed 2026-12-24 — required, asked once per order |
+| First name validation rules | Question | Owner | Closed 2026-12-27 — max 100 chars; at least 2 letters; no digits; allowed Unicode letters/spaces/period/hyphen/apostrophe; invalid rejected clearly, never silently dropped (ADR-009) |
 | Who marks Claimed | Assumption | Owner | Closed 2026-12-24 — Owner/Manager/Cashier |
 | Manager can edit menu/prices | Question | Owner | Closed 2026-12-24 — Yes, Owner and Manager |
 | "Red Velvet" spelling | Question | Owner | Closed 2026-12-26 — "Red Velvet" is correct (not "Rev Velvet") |

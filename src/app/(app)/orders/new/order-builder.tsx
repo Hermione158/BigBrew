@@ -21,6 +21,7 @@ import {
   type FruitTeaBase,
   type SugarPercent,
 } from '@/lib/ordering/shared';
+import { customerFirstNameSchema, firstIssue } from '@/lib/validation';
 import { createOrder } from '../actions';
 
 type CartLine = {
@@ -49,6 +50,7 @@ function chipClass(selected: boolean) {
 export function OrderBuilder({ menu }: { menu: OrderingMenu }) {
   const router = useRouter();
   const [firstName, setFirstName] = useState('');
+  const [firstNameError, setFirstNameError] = useState<string | null>(null);
   const [categoryId, setCategoryId] = useState<string | null>(null);
   const [productId, setProductId] = useState<string | null>(null);
   const [size, setSize] = useState<DrinkSize | null>(null);
@@ -215,10 +217,12 @@ export function OrderBuilder({ menu }: { menu: OrderingMenu }) {
 
   function confirmOrder() {
     setError(null);
-    if (!firstName.trim()) {
-      setError("Enter the customer's first name.");
+    const parsedName = customerFirstNameSchema.safeParse(firstName);
+    if (!parsedName.success) {
+      setFirstNameError(firstIssue(parsedName.error));
       return;
     }
+    setFirstNameError(null);
     if (cart.length === 0) {
       setError('Add at least one drink.');
       return;
@@ -227,7 +231,7 @@ export function OrderBuilder({ menu }: { menu: OrderingMenu }) {
     if (!idempotencyKeyRef.current) idempotencyKeyRef.current = crypto.randomUUID();
     const payload: CreateOrderInput = {
       idempotencyKey: idempotencyKeyRef.current,
-      customerFirstName: firstName.trim(),
+      customerFirstName: parsedName.data,
       items: cart.map((line) => ({
         productId: line.productId,
         size: line.size,
@@ -264,12 +268,34 @@ export function OrderBuilder({ menu }: { menu: OrderingMenu }) {
           id="customer-first-name"
           name="customerFirstName"
           value={firstName}
-          onChange={(event) => setFirstName(event.target.value)}
-          maxLength={100}
+          onChange={(event) => {
+            const value = event.target.value;
+            setFirstName(value);
+            if (value.trim() === '') {
+              setFirstNameError(null);
+              return;
+            }
+            const parsed = customerFirstNameSchema.safeParse(value);
+            setFirstNameError(parsed.success ? null : firstIssue(parsed.error));
+          }}
           autoComplete="off"
+          aria-invalid={firstNameError ? true : undefined}
+          aria-describedby={firstNameError ? 'customer-first-name-error' : 'customer-first-name-help'}
           className={inputClass}
         />
-        <p className="mt-1 text-xs text-stone-600">Asked once per order, used when calling the customer.</p>
+        {firstNameError ? (
+          <p
+            id="customer-first-name-error"
+            role="alert"
+            className="mt-1 text-sm text-red-800"
+          >
+            {firstNameError}
+          </p>
+        ) : (
+          <p id="customer-first-name-help" className="mt-1 text-xs text-stone-600">
+            At least 2 letters, no numbers. Asked once per order, used when calling the customer.
+          </p>
+        )}
       </div>
 
       <section aria-labelledby="category-heading" className="space-y-2">

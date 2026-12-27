@@ -4,12 +4,15 @@
 - **Last updated:** 2026-12-27
 - **How to use:** Keep this short. Move finished items to `docs/PROGRESS.md`; do not leave completed work here.
 
-## 1. Now — Slice 5
+## 1. Now — validation hardening, then Slice 5
 
-Gate 6 in progress. **Slice 1 (auth, roles, staff accounts)**, **Slice 2 (menu catalog and menu/price management)**, **Slice 3 (order creation and pricing)**, and **Slice 4 (Senior/PWD discount and manual payment recording)** are implemented, verified on dev, and committed/pushed (details/evidence in `docs/PROGRESS.md` §0). Slice 4 was approved, committed and pushed 2026-12-27 as `6c6493f`. **Slice 5 is next.**
+Gate 6 in progress. **Slice 1 (auth, roles, staff accounts)**, **Slice 2 (menu catalog and menu/price management)**, **Slice 3 (order creation and pricing)**, and **Slice 4 (Senior/PWD discount and manual payment recording)** are implemented, verified on dev, and committed/pushed (details/evidence in `docs/PROGRESS.md` §0.1). Slice 4 was approved, committed and pushed 2026-12-27 as `6c6493f`. On 2026-12-27 the owner confirmed the order input validation rules; docs are updated (uncommitted, docs-only) and implementation is next.
 
-- [x] **Slice 4 — Senior/PWD discount and manual payment recording** (`docs/implementation-plan.md` §5 Slice 4): implemented and verified on dev 2026-12-26 (migration `0003_discounts_payments`, discount/payment actions, order screen UI, unit/integration/E2E tests; details in `docs/PROGRESS.md` §0). Approved, committed and pushed 2026-12-27 (`6c6493f`).
-- [ ] Confirm validation rules raised 2026-12-27 before changing: Senior/PWD ID number digits-only? Customer first name minimum 2 letters and no digits? Current specs only require trimmed non-empty.
+- [x] **Slice 4 — Senior/PWD discount and manual payment recording** (`docs/implementation-plan.md` §5 Slice 4): implemented and verified on dev 2026-12-26 (migration `0003_discounts_payments`, discount/payment actions, order screen UI, unit/integration/E2E tests; details in `docs/PROGRESS.md` §0.1). Approved, committed and pushed 2026-12-27 (`6c6493f`).
+- [x] Confirm validation rules raised 2026-12-27: Senior/PWD ID number optional; blank allowed; if entered, exactly 19-character `RR-PPMM-BBB-NNNNNNN` (2-4-3-7 digits with hyphens) for both Senior and PWD; customer first name required, max 100 chars, at least 2 letters, no digits, Unicode letters/spaces/period/hyphen/apostrophe only; invalid rejected clearly, never silently dropped (ADR-009).
+- [x] Apply confirmed 2026-12-27 rules to docs only (`docs/PLAN.md`, `docs/implementation-plan.md`, `docs/PROGRESS.md`, `docs/decisions/004` amendment + new `ADR-009`, specifications). Review/approve docs before committing.
+- [x] Inspected existing dev `orders.customer_first_name` and `discounts.id_number` rows 2026-12-27; showed invalid rows (`E`, `12`, `P`; discount `asdasdasdasdas`) and got explicit owner approval to delete the invalid rows (deleted with dependent rows).
+- [x] Implement validation hardening 2026-12-27: shared server/client validation, PostgreSQL check constraints (`drizzle/0004_validation_hardening.sql` applied to dev), mobile helper/errors and ID input that allows hyphens, unit/integration/E2E tests, fixture updates; typecheck/lint/build/full tests/E2E passed.
 - [ ] Start **Slice 5 — Barista queue and fulfillment statuses** (`docs/implementation-plan.md` §5 Slice 5), then Slice 6+: refunds/remakes, inventory, reports, audit/hardening.
 
 ## 2. Before go-live (deferred until Slice 9/Gate 8)
@@ -21,7 +24,8 @@ Gate 6 in progress. **Slice 1 (auth, roles, staff accounts)**, **Slice 2 (menu c
 ## 3. Remaining owner confirmations
 
 - [ ] Confirm the **report priority order**.
-- [ ] Confirm validation rules raised 2026-12-27: should Senior/PWD ID number accept digits only, and should customer first name require at least 2 letters with no digits?
+- [ ] If invalid dev rows exist when validation hardening starts: approve cleanup after seeing the rows (no auto-clean).
+- [ ] Confirm mobile ID input detail at implementation: format requires hyphens, so the hint/keyboard must allow `-` (earlier `inputMode="numeric"` may hide `-` on some phones); no silent auto-format.
 
 ## 4. Later — Implementation slices (Gate 5 plan approved 2026-12-24)
 
@@ -52,3 +56,4 @@ Gate 6 in progress. **Slice 1 (auth, roles, staff accounts)**, **Slice 2 (menu c
 - [x] Slice 3 implemented and verified on dev 2026-12-26: migration `0002_orders` applied; typecheck/lint/build pass; `npm test` 9 files, 109 passed + 1 expected skip; order E2E 2 passed against production build on port 3100 (including Praf Cream-Based then Coffee-Based flavor groups). Approved, committed and pushed as `b02707e` 2026-12-26.
 - Product rules confirmed 2026-12-26: "Red Velvet" spelling, Crush Oreo still current (₱15), Whipped Cream included-only for Praf (8 paid extras + Whipped Cream; ADR-008); no free extras (paid extras price above 0; quantity 1–99; note max 200 chars; audit order creation).
 - [x] Slice 4 implemented, verified on dev, approved, committed and pushed 2026-12-27 as `6c6493f`: migration `0003_discounts_payments` applied; typecheck/lint/build pass; `npm test` 9 files, 118 passed + 1 expected skip; 4 order E2E tests passed against production build on port 3100 (discount math, audited without ID data, manual payment wording, Cash/GCash).
+- [x] Validation rules confirmed 2026-12-27 and applied to docs only (ADR-009, ADR-004 amendment, PLAN/implementation-plan/PROGRESS/TODO, specs): ID number blank or exact `RR-PPMM-BBB-NNNNNNN` (2-4-3-7 digits with hyphens, same for Senior/PWD), invalid rejected clearly with no silent drop/auto-strip; first name max 100, at least 2 letters, no digits, allowed Unicode letters/spaces/period/hyphen/apostrophe. Implemented 2026-12-27 (code, migration `0004_validation_hardening`, tests; invalid dev rows deleted with explicit owner approval).

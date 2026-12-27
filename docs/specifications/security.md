@@ -1,15 +1,15 @@
 # Security Review — Auth, Permissions, Data, and Payments
 
-- **Status:** Reviewed — Gate 4 owner review complete 2026-12-24; optional Senior/PWD ID capture approved 2026-12-25; planned controls are not yet implemented or tested
-- **Version:** 0.3
-- **Last updated:** 2026-12-25
+- **Status:** Reviewed — Gate 4 owner review complete 2026-12-24; optional Senior/PWD ID capture approved 2026-12-25; Senior/PWD ID number format and customer first-name validation confirmed and implemented 2026-12-27; controls implemented through Slice 4 plus ADR-009 validation hardening are tracked in `docs/PROGRESS.md`
+- **Version:** 0.4
+- **Last updated:** 2026-12-27
 - **Owner/reviewer:** Project owner
 - **Related requirements:** BB-FR-005, 006, 012, 014, 015, 019; BB-NFR-001, 002, 003, 008, 010
-- **Related ADRs:** ADR-002, ADR-006, ADR-007
+- **Related ADRs:** ADR-002, ADR-006, ADR-007, ADR-009
 
 ## 1. Scope and honest status
 
-This is a threat model and control plan for the v1 staff-only web app: Next.js on Vercel, Supabase Auth, Supabase Free PostgreSQL accessed through Drizzle, and manual Cash/GCash payment recording. **No application code exists yet.** Everything below is planned, not verified; security is proven only by tests and review when the code exists.
+This is a threat model and control plan for the v1 staff-only web app: Next.js on Vercel, Supabase Auth, Supabase Free PostgreSQL accessed through Drizzle, and manual Cash/GCash payment recording. It was written before implementation; implemented controls and test evidence are recorded in `docs/PROGRESS.md`, while items marked planned/pending remain to be implemented and verified.
 
 Out of scope in v1: payment gateway/webhooks, customer accounts, online ordering, card data, file uploads, customer delivery data.
 
@@ -81,6 +81,7 @@ Specific adjustments:
 ## 6. Input, application, and API controls
 
 - Validate all input on the server at the trust boundary: required fields, enum values, quantity bounds, string lengths, UUID formats, date ranges, and allowed state transitions. Use a schema validation approach chosen at implementation.
+- **Order input validation (owner-confirmed 2026-12-27, ADR-009):** customer first name must be trimmed non-empty, max 100 characters, at least 2 letters, no digits, and only Unicode letters (including `ñ`), spaces, periods, hyphens, and apostrophes; optional Senior/PWD ID number must be blank or exactly 19 characters matching `RR-PPMM-BBB-NNNNNNN` (2-4-3-7 digits separated by hyphens) for both Senior and PWD. Invalid input is rejected with a clear error, is never silently dropped or auto-stripped/reformatted, and is backed by PostgreSQL check constraints. ID validation errors and logs must not echo the entered ID number.
 - Use Drizzle's parameterized query builders; do not interpolate user input into raw SQL. Any raw SQL must use bound parameters.
 - Output: React escaping by default; never use raw HTML injection with user-controlled notes, first names, or ingredient names. Validate and cap lengths of names, notes, and reasons.
 - CSRF: rely on framework server-action/route protections and SameSite cookies only after verifying current Next.js and Supabase SSR behavior; add explicit origin checks where needed.
@@ -110,7 +111,8 @@ Specific adjustments:
 | 16 | Backup stolen, lost, leaked, or never restorable | High | Encrypted SQL file in Owner's cloud drive with 2FA and restricted access; no public links; test restore before go-live; manual weekly/backup-before-migration | Storage decided; restore test required before go-live |
 | 17 | Real ingredient/customer data leaks into repo, docs, prompts, or test fixtures | Medium | Fake demo data; `.gitignore` env files; review before commit; no cost column | Planned |
 | 18 | Free-tier availability: Supabase pause, Vercel limits, no SLA | Medium | Manual unpause procedure; clear connection error; backups; no false uptime promises | Accepted v1 limitation |
-| 19 | Senior/PWD ID number leaks through audit, reports, CSV, or logs | Medium | Optional `discounts.id_type`/`id_number` only; excluded from audit payloads, report queries, CSV exports, and logs; role-limited display (not Barista); validate/trim/max length | Planned; test in Slice 4 |
+| 19 | Senior/PWD ID number leaks through audit, reports, CSV, or logs | Medium | Optional `discounts.id_type`/`id_number` only; excluded from audit payloads, report queries, CSV exports, logs, and error messages; role-limited display (not Barista); exact-format validation + DB check constraint; no silent strip/drop | Implemented 2026-12-27 (Slice 4 storage/exclusion + ADR-009 validation/DB constraint) |
+| 20 | Invalid first name or Senior/PWD ID number is accepted, stored, or silently dropped | Medium | Server validation + PostgreSQL check constraints; clear inline errors that do not echo ID numbers; invalid value blocks action and stays in the field for correction/clearing; blank ID still allows the discount | Implemented and tested 2026-12-27 (ADR-009) |
 
 ## 8. Payments, refunds, and inventory integrity
 
@@ -149,7 +151,8 @@ Specific adjustments:
 | CSP and security headers | Implement and verify with Next.js docs at build time |
 | Backup storage location and access | **Closed** — encrypted SQL file in the Owner's cloud drive with 2FA and restricted access; document procedure without credentials |
 | Senior/PWD ID record-keeping | **Closed 2026-12-25** — optional `id_type` (`senior`/`pwd`) + `id_number` on `discounts` only; discount applies with or without them; never in audit logs, reports, CSV, or logs; no ID image |
-| Security test execution | Not yet run — no application code; see `test-strategy.md` |
+| Order input validation (ID number and first name) | **Closed 2026-12-27 (ADR-009)** — ID number blank or exact 19-character `RR-PPMM-BBB-NNNNNNN` format for both Senior and PWD; first name at least 2 letters, no digits, allowed Unicode letters/spaces/period/hyphen/apostrophe, max 100; invalid rejected clearly with server + DB check, no silent drop/auto-strip; implemented and tested 2026-12-27 |
+| Security test execution | Slice 1–4 + ADR-009 validation hardening tests tracked in `docs/PROGRESS.md`; see `test-strategy.md` |
 
 ## 12. Learning note
 

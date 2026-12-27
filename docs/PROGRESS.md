@@ -1,13 +1,53 @@
 # BigBrew — Progress and Session Handoff
 
 - **Last updated:** 2026-12-27
-- **Overall status:** Gates 0–5 complete. Gate 6 in progress — **Slice 1 (authentication, roles, staff accounts)** committed/pushed 2026-12-26 (`29d56ff`); **Slice 2 (menu catalog and menu/price management)** approved, committed/pushed 2026-12-26 (`30928e0`); **Slice 3 (order creation and pricing)** approved, committed/pushed 2026-12-26 (`b02707e`); **Slice 4 (Senior/PWD discount and manual payment recording)** implemented and verified on the dev Supabase project 2026-12-26, approved and committed/pushed 2026-12-27 (`6c6493f`).
+- **Overall status:** Gates 0–5 complete. Gate 6 in progress — **Slice 1 (authentication, roles, staff accounts)** committed/pushed 2026-12-26 (`29d56ff`); **Slice 2 (menu catalog and menu/price management)** approved, committed/pushed 2026-12-26 (`30928e0`); **Slice 3 (order creation and pricing)** approved, committed/pushed 2026-12-26 (`b02707e`); **Slice 4 (Senior/PWD discount and manual payment recording)** implemented and verified on the dev Supabase project 2026-12-26, approved and committed/pushed 2026-12-27 (`6c6493f`); **ADR-009 order input validation hardening** implemented and verified 2026-12-27 (migration `0004_validation_hardening` applied to dev; committing/pushing in this session).
 - **Current SDLC phase:** Gate 6 — Implementation
-- **Current task:** Slice 4 committed/pushed; next is Slice 5 (barista queue and fulfillment statuses)
+- **Current task:** ADR-009 validation hardening implemented and verified 2026-12-27; next is Slice 5 — Barista queue and fulfillment statuses.
 
 > This is a concise handoff, not a conversation transcript. Update it after every meaningful session. Never invent completed work or test results.
 
-## 0. Completed this session (2026-12-26) — Slice 4: Senior/PWD discount and manual payment recording
+## 0. Completed this session (2026-12-27) — ADR-009 order input validation hardening
+
+### What exists now
+
+- **Shared validation (`src/lib/validation.ts`, `src/lib/ordering/shared.ts`):**
+  - `customerFirstNameSchema`: trim; required; max 100 chars; at least 2 letters; no digits; Unicode letters, spaces, periods, hyphens, apostrophes only; clear errors and never silently changes/drops the value. Used by `createOrderSchema` and the order builder inline error.
+  - `discountIdNumberSchema`: optional/blank → `null`; otherwise after trim must exactly match `^[0-9]{2}-[0-9]{4}-[0-9]{3}-[0-9]{7}$` (19 chars, 2-4-3-7 digits with hyphens) for both Senior and PWD; error message never echoes the entered ID. Used by `applyDiscountSchema` and the discount confirmation form.
+  - Constants `DISCOUNT_ID_NUMBER_LENGTH = 19`, `DISCOUNT_ID_NUMBER_FORMAT_HINT = 'RR-PPMM-BBB-NNNNNNN'` replace the old 64-char limit.
+- **Database (`src/db/schema.ts`, `drizzle/0004_validation_hardening.sql`):**
+  - Replaced `orders_first_name_nonempty` with `orders_first_name_valid` (length ≤ 100, trimmed, allowed `[[:alpha:] .'-]`, at least 2 letters via `regexp_replace`).
+  - Replaced `discounts_id_number_length` with `discounts_id_number_format` (`NULL` or exact 19-char `RR-PPMM-BBB-NNNNNNN` format). Verified Unicode letter matching on the dev DB (`en_US.UTF-8`, `Peña` passes).
+  - **Dev-row cleanup (explicit owner approval):** inspected dev rows and found invalid orders `E`, `12`, `P` and discount `asdasdasdasdas`; owner chose delete, so those 3 orders (with item/add-on/payment/discount/audit dependents) and that discount row were deleted from dev before migration. Migration `0004_validation_hardening` applied to dev only via `npm run db:migrate`; no production DB touched.
+- **UI (`src/app/(app)/orders/new/order-builder.tsx`, `src/app/(app)/orders/[id]/order-payment-actions.tsx`):**
+  - First-name field shows inline validation error, keeps the value, blocks confirmation until valid; helper text states rules; removed silent truncation (`maxLength`).
+  - Discount ID number field uses `type="text"` / `inputMode="text"` (hyphens available on mobile), helper text shows `RR-PPMM-BBB-NNNNNNN` with synthetic example `12-3456-789-0123456`, inline error never echoes the value, blocks applying while invalid, keeps the value so it can be fixed or cleared; blank still applies.
+- **Fixtures/tests updated:** synthetic valid IDs (`12-3456-789-0123456` etc.) and letters-only names replace `TEST-ID-...`, numeric/1-letter names.
+
+### Verified this session — exact commands / results
+
+- `npm run db:generate -- --name validation_hardening` created `drizzle/0004_validation_hardening.sql`; `npm run db:migrate` applied to dev (`Migrations applied.`).
+- `npm run typecheck` — pass.
+- `npm run lint` — pass.
+- `npm run build` — pass.
+- `npx vitest run tests/unit/ordering.test.ts` — 18 passed (was 15; adds valid first names/Unicode, invalid first names, invalid ID formats/no echo, Senior+PWD valid).
+- `npx vitest run tests/integration/orders.test.ts` — 13 passed (was 12; adds VAL-02 invalid ID/first name server rejection, asset unchanged, valid `Peña` accepted, direct DB check-constraint rejections).
+- `npm test` — **9 files, 122 passed, 1 skipped** (expected last-active-Owner integration test on real dev DB).
+- E2E orders against production build served on port 3100: `$env:PLAYWRIGHT_BASE_URL='http://localhost:3100'; npx playwright test tests/e2e/orders.spec.ts` — **4 passed** (40.6s). Covers invalid first name blocked/kept, invalid ID kept/error without echo/no discount, valid ID applies, blank ID applies.
+- `tests/e2e/auth.spec.ts` and `tests/e2e/menu.spec.ts` not rerun this session.
+
+### Not done / pending
+
+- Slice 5 (Barista queue and fulfillment statuses) and later slices not started.
+- Owner manual phone check of the new helpers/keyboard remains optional/recommended.
+
+## 0.1 Historical record (2026-12-26) — Slice 4: Senior/PWD discount and manual payment recording
+
+> Historical record of Slice 4 implementation.
+
+## 0.2 Historical record (2026-12-27, docs-only before implementation) — validation rules confirmed and documented
+
+- Owner confirmed the Senior/PWD ID number format (optional; blank allowed; else exact 19-char `RR-PPMM-BBB-NNNNNNN` for both Senior and PWD) and first-name rules (required, max 100, at least 2 letters, no digits, Unicode letters/spaces/period/hyphen/apostrophe only), with server + DB checks and clear errors. Recorded in ADR-009, ADR-004 amendment, PLAN, implementation-plan, specs, TODO. Implementation completed in §0 above.
 
 ### What exists now
 
@@ -74,9 +114,9 @@
 | Business | BigBrew milk tea shop; **one branch**; **staff-only** system; Owner (off-site), Manager, Cashier, Barista each use their own phone |
 | Devices/connectivity | Phones; WiFi at the counter; no offline mode; WiFi-down fallback = manual paper (entered when connected) |
 | Menu | 5 categories, 46 flavors, 2 sizes, 8 paid add-ons + included-only Whipped Cream (9 add-on rows; ADR-008), one included add-on per category; "Red Velvet" spelling and Crush Oreo confirmed 2026-12-26; no free extras (paid extras price > 0). Prices baseline 2026-12-25: Milk Tea / Fruit Tea / Ice Coffee / HotBrew ₱29 Medio / ₱39 Grande; Praf ₱49 / ₱59; Owner/Manager can edit in-app |
-| Order options | Sugar 25/50/75/100%; Fruit Tea Tea-Based/Water-Based; per-drink note (max 200 chars); quantity 1–99; first name required and asked once per order; Praf flavors shown in the Flavor step as separated groups — **Cream-Based first, then Coffee-Based** (owner-confirmed 2026-12-26) |
+| Order options | Sugar 25/50/75/100%; Fruit Tea Tea-Based/Water-Based; per-drink note (max 200 chars); quantity 1–99; first name required and asked once per order (trimmed, max 100 chars, at least 2 letters, no digits, Unicode letters/spaces/period/hyphen/apostrophe only; invalid rejected clearly, no silent drop; server + DB check implemented 2026-12-27 — owner-confirmed 2026-12-27); Praf flavors shown in the Flavor step as separated groups — **Cream-Based first, then Coffee-Based** (owner-confirmed 2026-12-26) |
 | Payment | Cash + GCash static QR; cashier visually checks the screenshot; **manual** ("manually marked as paid"); no server payment verification; never say "verified" |
-| Discount | Senior/PWD 20% on whole order incl. add-ons; Cashier/Manager/Owner applies after ID check; optional `discounts.id_type`/`id_number` stored only on `discounts`; never in audit logs/reports/CSV/logs; no ID image; discount applies with or without ID fields; no stacking |
+| Discount | Senior/PWD 20% on whole order incl. add-ons; Cashier/Manager/Owner applies after ID check; optional `discounts.id_type`/`id_number` stored only on `discounts`; never in audit logs/reports/CSV/logs; no ID image; blank ID still applies; if entered, ID number must be exactly 19-character `RR-PPMM-BBB-NNNNNNN` (2-4-3-7 digits with hyphens) for both Senior and PWD; invalid rejected clearly, no silent drop/auto-strip; server + DB check constraint implemented 2026-12-27 (owner-confirmed 2026-12-27); no stacking |
 | Money | Integer centavos; discount first, then truncate final total; store exact_total, payable, rounding_adjustment; discount = `floor(subtotal × 2000 / 10000)` (fractional discount centavo dropped) |
 | Order state | Fulfillment: Placed → Paid → Preparing → Ready → Claimed; Cancelled before payment. Money/refund state separate and derived: Unpaid, Paid, Partially Refunded, Refunded |
 | Refund/remake | Per drink (unit); partial refund = truncated discounted drink price; final refund completing full refund = `payable − already refunded`, remainder on last refund line (can exceed ₱1); cash only; after Claimed needs Manager/Owner; remake default remedy, `Pending → Done` by Barista/Owner; per-task qty `1..ordered qty`, no cumulative cap |
@@ -89,31 +129,41 @@
 
 ## 2. Repository and implementation state
 
-- **Git:** repository `C:\Users\micha\Downloads\BigBrew_Project` (own repo, `main`), last pushed commit `6c6493f` (Slice 4 feature commit; Slice 3 `b02707e`; Slice 2 `30928e0`; Slice 1 `29d56ff`; earlier `c2a732f`, `7a05a17`, `6140cb5`).
-- **Working tree:** clean after the Slice 4 commit (`6c6493f`) and its docs status update. Slice 4 changed `src/db/schema.ts`, `src/lib/ordering/pricing.ts`, `src/lib/ordering/shared.ts`, `src/lib/ordering/orders.ts`, `src/lib/validation.ts`, `src/app/(app)/orders/actions.ts`, `src/app/(app)/orders/[id]/page.tsx`, tests (`tests/unit/ordering.test.ts`, `tests/integration/orders.test.ts`, `tests/integration/security.test.ts`, `tests/e2e/orders.spec.ts`), `drizzle/meta/_journal.json`; added `drizzle/0003_discounts_payments.sql`, `drizzle/meta/0003_snapshot.json`, `src/app/(app)/orders/[id]/order-payment-actions.tsx`; plus docs (`docs/PROGRESS.md`, `docs/TODO.md`, `docs/PLAN.md`). `.env.local` is ignored and was never staged.
-- **Docs status update:** Slice 4 approved, committed and pushed 2026-12-27 (`6c6493f`); Slice 5 is next.
+- **Git:** repository `C:\Users\micha\Downloads\BigBrew_Project` (own repo, `main`), HEAD `733dc20` before this session's validation commit. Slice 4 feature commit `6c6493f`; Slice 3 `b02707e`; Slice 2 `30928e0`; Slice 1 `29d56ff`; earlier `c2a732f`, `7a05a17`, `6140cb5`.
+- **Working tree:** validation hardening code, schema/migration, UI, tests, and docs updates (`PLAN.md`, `PROGRESS.md`, `TODO.md`, `implementation-plan.md`, `docs/decisions/009-order-input-validation.md`, specs) being committed/pushed 2026-12-27. `.env.local` is ignored and was never staged.
+- **Docs status update:** ADR-009 validation hardening implemented and verified 2026-12-27. Slice 4 is committed/pushed (`6c6493f`); Slice 5 next.
 - **Local env names:** `NEXT_PUBLIC_SUPABASE_URL`, `NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY`, `SUPABASE_SECRET_KEY`, `DATABASE_URL` (transaction pooler 6543 + `?sslmode=require`). No secrets are recorded in docs.
-- **Development Supabase project:** created 2026-12-25 (`bigbrew-dev`), public signup disabled, automatic RLS/table grants off, Data API on but blocked for app tables via grants + RLS. Migrations `0000` + `0001` + `0002` + `0003_discounts_payments` applied; menu seeded; real dev Owner seeded by owner (owner-reported, not re-checked here).
+- **Development Supabase project:** created 2026-12-25 (`bigbrew-dev`), public signup disabled, automatic RLS/table grants off, Data API on but blocked for app tables via grants + RLS. Migrations `0000` + `0001` + `0002` + `0003_discounts_payments` + `0004_validation_hardening` applied; menu seeded; real dev Owner seeded by owner (owner-reported, not re-checked here). Existing invalid dev rows were inspected and deleted with explicit owner approval before migration `0004`.
 - **Production Supabase project:** not created (deferred).
 - **Hosting/deployment/backups:** not set up (deferred).
 - **Test tooling:** installed; browser binaries on this machine only. No CI.
 
-## 3. Documentation changed this session (2026-12-26)
+## 3. Documentation changed
+
+### 2026-12-27 (validation hardening implemented)
+
+- `docs/PLAN.md`, `docs/PROGRESS.md`, `docs/TODO.md`, `docs/implementation-plan.md`.
+- `docs/decisions/004-money-and-refund-rules.md` (2026-12-27 amendment) and new `docs/decisions/009-order-input-validation.md` (Accepted).
+- `docs/specifications/data-model.md`, `menu-and-ordering.md`, `payments-discounts-refunds.md`, `requirements-register.md`, `ux-flows.md`, `security.md`, `test-strategy.md`.
+- Code/schema/tests changed: `src/lib/validation.ts`, `src/lib/ordering/shared.ts`, `src/db/schema.ts`, `drizzle/0004_validation_hardening.sql`, order builder/discount UI, unit/integration/E2E fixtures and tests.
+- Rules enforced: ID number exact `RR-PPMM-BBB-NNNNNNN` (2-4-3-7 digits with hyphens, optional blank, invalid rejected clearly with no silent drop/auto-strip), first name validation (min 2 letters, no digits, allowed punctuation/Unicode, max 100), server + DB check constraints; invalid dev rows deleted with owner approval before migration.
+
+### 2026-12-26
 
 - `docs/PROGRESS.md`, `docs/TODO.md`, and `docs/PLAN.md` status (Gate 6/Slice 4 implemented, verified on dev, approved, committed/pushed as `6c6493f`). No specification or ADR change was needed for Slice 4.
 
 ## 4. Tests and verification status (cumulative)
 
-- Typecheck, lint, build, unit + integration tests pass on dev: `npm test` — 9 files, 118 passed, 1 expected skip. E2E orders — 4 passed against production build on port 3100. E2E menu/auth were not rerun this session.
-- Security controls implemented/tested on dev: RLS + revoked grants + Data API block on all 12 app tables (adds `payments`, `discounts`), active-profile gating, idle signed cookie, generic sign-in errors, server-side permission + state checks on menu/order/discount/payment actions, audit rows for menu changes, order creation, cancellation, discount, and payment without secrets/ID numbers, audit-failure rollback, unique order payment/discount, last-Owner guard, Auth bans on deactivate, secure production cookies, secret scan clean (Slice 1).
-- Not verified: real-device shop workflow; production Supabase/Vercel deployment; backup/restore drill; Owner MFA; report priority order; auth/menu E2E reruns after later nav changes; ID-number digits-only and first-name letter validation (owner question raised 2026-12-27; not implemented).
+- Typecheck, lint, build, unit + integration tests pass on dev: `npm test` — 9 files, 122 passed, 1 expected skip. E2E orders — 4 passed against production build on port 3100 (2026-12-27). E2E menu/auth were not rerun this session.
+- Security controls implemented/tested on dev: RLS + revoked grants + Data API block on all 12 app tables (adds `payments`, `discounts`), active-profile gating, idle signed cookie, generic sign-in errors, server-side permission + state checks on menu/order/discount/payment actions, audit rows for menu changes, order creation, cancellation, discount, and payment without secrets/ID numbers, audit-failure rollback, unique order payment/discount, last-Owner guard, Auth bans on deactivate, secure production cookies, secret scan clean (Slice 1); ADR-009 validation server + DB check constraints and clear UI errors (2026-12-27).
+- Not verified: real-device shop workflow; production Supabase/Vercel deployment; backup/restore drill; Owner MFA; report priority order; auth/menu E2E reruns after later nav changes; Slice 5+ not started.
 
 ## 5. Open questions and blockers
 
 Owner/business:
 
 - Report priority order (not blocking Slice 5).
-- Confirm exact validation rules raised 2026-12-27: should Senior/PWD ID number be digits-only (and what min/max length), and should customer first name require at least 2 letters with no digits? Current specs only require trimmed non-empty (`id_number` max 64; `customer_first_name` max 100 in app validation).
+- Done: invalid dev rows inspected and deleted with explicit owner approval before DB check constraints (migration `0004`); mobile ID input uses `type="text"` / `inputMode="text"` to allow hyphens (owner manual phone check optional).
 
 Before go-live (Gate 8):
 
@@ -128,6 +178,9 @@ Immediate:
 - [x] Slice 2 approved and committed/pushed 2026-12-26 (`30928e0`).
 - [x] Slice 1 committed and pushed 2026-12-26 (`29d56ff`).
 - [x] Real dev Owner seeded (owner-reported 2026-12-26).
+- [x] 2026-12-27 validation rules confirmed and documented (docs-only; ADR-009, ADR-004 amendment, specs/PLAN/PROGRESS/TODO).
+- [x] Implement 2026-12-27 order input validation hardening and verify (server validation + DB check constraints `0004` + mobile UI + unit/integration/E2E tests). Committed/pushed 2026-12-27.
+- [ ] Start Slice 5 — Barista queue and fulfillment statuses.
 
 ## 6. Recommended next task
 
@@ -137,13 +190,15 @@ Immediate:
 
 ### Start here next session
 
-Read `AGENTS.md`, `docs/PLAN.md`, this file, and `docs/TODO.md`. Verify the working tree/commit state first — Slice 4 is committed/pushed as `6c6493f`. Then open `docs/implementation-plan.md` §5 Slice 5 and the relevant specs.
+Read `AGENTS.md`, `docs/PLAN.md`, this file, and `docs/TODO.md`. Verify the working tree/commit state first — validation hardening (ADR-009) was committed/pushed 2026-12-27, Slice 4 was `6c6493f`. Open `docs/implementation-plan.md` §5 Slice 5 and the relevant specs (`ux-flows.md` §7, `roles-permissions.md` §3, `menu-and-ordering.md`, `data-model.md`).
 
 ### Important context to preserve
 
 - One branch; staff-only; no customer ordering, delivery, rider, courier, or live tracking in scope.
 - Payment is manual; label "manually marked as paid"; never claim server payment verification.
-- Money in integer centavos; discount first then truncate final total; Net Sales = Gross Sales − Discounts − Truncation − Refunds. Senior/PWD discount = 20% of whole order incl. paid add-ons; optional `id_type`/`id_number` only on `discounts`, never audit/reports/CSV/logs.
+- Money in integer centavos; discount first then truncate final total; Net Sales = Gross Sales − Discounts − Truncation − Refunds. Senior/PWD discount = 20% of whole order incl. paid add-ons; optional `id_type`/`id_number` only on `discounts`, never audit/reports/CSV/logs. When entered, ID number must exactly match 19-character `RR-PPMM-BBB-NNNNNNN` (2-4-3-7 digits with hyphens) for both Senior and PWD; blank still allowed; invalid rejected clearly, never silently dropped/auto-stripped; server + DB check constraints implemented 2026-12-27 (owner-confirmed 2026-12-27, ADR-009).
+- Customer first name: required; trimmed non-empty; max 100 chars; at least 2 letters; no digits; Unicode letters (including `ñ`), spaces, periods, hyphens, apostrophes only; invalid rejected clearly, never silently changed/dropped; server + DB check constraints implemented 2026-12-27 (owner-confirmed 2026-12-27, ADR-009).
+- ID number mobile input uses `type="text"` / `inputMode="text"` so hyphens can be typed; helper shows `RR-PPMM-BBB-NNNNNNN` and inline errors never echo the value. Test fixtures use synthetic valid formats (`12-3456-789-0123456`, letters-only names).
 - Orders snapshot category/product/size/base/unit/line prices and add-on prices; later menu edits never change old orders; discount/payment reads join names for display.
 - Praf flavors stay one category (₱49/₱59, included Whipped Cream); order builder shows Cream-Based first, then Coffee-Based (owner-confirmed 2026-12-26).
 - Fulfillment state and derived money state are separate (`moneyState` currently `unpaid`/`paid`; refund states added in Slice 6); refunds never overwrite fulfillment history.
@@ -157,4 +212,4 @@ Read `AGENTS.md`, `docs/PLAN.md`, this file, and `docs/TODO.md`. Verify the work
 
 ### Current verification status
 
-Slices 1–4 are committed/pushed (`29d56ff`, `30928e0`, `b02707e`, `6c6493f`). Slice 4 is implemented and verified on dev per §0 (typecheck, lint, build pass; migration `0003_discounts_payments` applied to dev; `npm test` 9 files = 118 passed + 1 expected skip; 4 Playwright order E2E tests passed against production build on port 3100). All later slices and production setup remain unverified/not started.
+Slices 1–4 are committed/pushed (`29d56ff`, `30928e0`, `b02707e`, `6c6493f`; docs status `733dc20`). ADR-009 validation hardening is implemented and verified on dev per §0 (migration `0004_validation_hardening` applied to dev; typecheck, lint, build pass; `npm test` 9 files = 122 passed + 1 expected skip; 4 Playwright order E2E tests passed against production build on port 3100); committing/pushing 2026-12-27. Slice 5 and later slices and production setup remain not started.

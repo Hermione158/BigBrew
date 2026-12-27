@@ -184,7 +184,13 @@ export const orders = pgTable(
     index('orders_created_at_idx').on(t.createdAt),
     index('orders_status_created_at_idx').on(t.fulfillmentStatus, t.createdAt),
     index('orders_created_by_idx').on(t.createdBy),
-    check('orders_first_name_nonempty', sql`length(btrim(${t.customerFirstName})) > 0`),
+    check(
+      'orders_first_name_valid',
+      sql`length(${t.customerFirstName}) <= 100
+        AND ${t.customerFirstName} = btrim(${t.customerFirstName})
+        AND ${t.customerFirstName} ~ '^[[:alpha:] .''-]+$'
+        AND length(regexp_replace(${t.customerFirstName}, '[^[:alpha:]]', '', 'g')) >= 2`,
+    ),
     check('orders_subtotal_nonnegative', sql`${t.subtotalCentavos} >= 0`),
     check(
       'orders_discount_range',
@@ -311,8 +317,8 @@ export const discounts = pgTable(
     check('discounts_rate_is_20_percent', sql`${t.rateBps} = 2000`),
     check('discounts_amount_nonnegative', sql`${t.amountCentavos} >= 0`),
     check(
-      'discounts_id_number_length',
-      sql`${t.idNumber} IS NULL OR (length(btrim(${t.idNumber})) > 0 AND length(${t.idNumber}) <= 64)`,
+      'discounts_id_number_format',
+      sql`${t.idNumber} IS NULL OR ${t.idNumber} ~ '^[0-9]{2}-[0-9]{4}-[0-9]{3}-[0-9]{7}$'`,
     ),
   ],
 );

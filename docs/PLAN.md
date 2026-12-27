@@ -1,9 +1,9 @@
 # BigBrew POS and Inventory — Project Plan
 
 - **Project name:** BigBrew POS and Inventory System
-- **Document status:** Baseline v1 — owner-confirmed 2026-12-22; Gate 2–3 decisions approved 2026-12-23; BB-DEC-019 (Supabase Auth + Drizzle ORM) approved 2026-12-24; Gate 4 outputs reviewed and decisions approved 2026-12-24; Gate 5 plan recorded 2026-12-25; price baseline confirmed and optional Senior/PWD ID capture approved 2026-12-25
-- **Last updated:** 2026-12-26
-- **Project phase:** Gates 0–5 complete; Gate 6 in progress (Slice 1 committed/pushed; Slice 2 committed/pushed; Slice 3 committed/pushed; Slice 4 approved, committed and pushed 2026-12-27 as `6c6493f`)
+- **Document status:** Baseline v1 — owner-confirmed 2026-12-22; Gate 2–3 decisions approved 2026-12-23; BB-DEC-019 (Supabase Auth + Drizzle ORM) approved 2026-12-24; Gate 4 outputs reviewed and decisions approved 2026-12-24; Gate 5 plan recorded 2026-12-25; price baseline confirmed and optional Senior/PWD ID capture approved 2026-12-25; Senior/PWD ID number format and customer first-name validation confirmed 2026-12-27 (ADR-009)
+- **Last updated:** 2026-12-27
+- **Project phase:** Gates 0–5 complete; Gate 6 in progress (Slice 1 committed/pushed; Slice 2 committed/pushed; Slice 3 committed/pushed; Slice 4 approved, committed and pushed 2026-12-27 as `6c6493f`; ADR-009 validation hardening implemented 2026-12-27; Slice 5 next)
 - **Project type:** Self-project for capstone preparation (no fixed deadline)
 
 > This plan records what the owner confirmed during discovery on 2026-12-22. Items marked **Open** must not be treated as decided. Do not implement a business rule until its source and owner approval are recorded.
@@ -81,6 +81,7 @@ Current real-world setup:
 | UX & reports | English-only UI; first name required and asked once per order; Net Sales = Gross Sales − Discounts − Truncation − Refunds; Top 5 in selected period; all records kept in v1; backups = encrypted SQL file in Owner's cloud drive with 2FA | Gate 4 review 2026-12-24; `ux-flows.md`, `reports.md`, `security.md` |
 | Test tooling | Vitest + Playwright approved; integration tests on the dev Supabase project (unique run IDs + cleanup); Playwright MCP for interactive checks | Gate 4 review 2026-12-24; `test-strategy.md` |
 | Price baseline & Senior/PWD ID | Owner-provided prices are the confirmed current baseline (HotBrew names follow the printed board as instructed); optional Senior/PWD ID type/number stored only on `discounts`, never in audit logs, reports, CSV, or logs | Owner confirmation 2026-12-25; `menu-and-ordering.md`, `data-model.md`, `security.md`, `payments-discounts-refunds.md`, ADR-004 amendment |
+| Order input validation | Senior/PWD ID number (same format for Senior and PWD): optional; blank allowed; if entered, exactly 19 characters `RR-PPMM-BBB-NNNNNNN` (2 digits, `-`, 4 digits, `-`, 3 digits, `-`, 7 digits = 16 digits + 3 hyphens); invalid rejected clearly, never silently dropped or auto-stripped; DB check constraint. Customer first name: required, trimmed non-empty, max 100 chars, at least 2 letters, no digits, Unicode letters/spaces/period/hyphen/apostrophe only; invalid rejected clearly; DB check constraint | Owner confirmation 2026-12-27; ADR-009; `data-model.md`, `menu-and-ordering.md`, `payments-discounts-refunds.md`, `ux-flows.md`, `security.md`, `test-strategy.md` |
 
 ## 4. Users and access control
 
@@ -107,7 +108,7 @@ Gate 2 permissions confirmed 2026-12-23: only the **Barista and Owner** can mark
 - Sugar levels: 25%, 50%, 75%, 100%.
 - Fruit Tea requires a Tea-Based or Water-Based choice.
 - Ice has no fixed levels; it is captured as a free-text note on **each drink** (for example, "extra ice"), not once for the whole order.
-- Customer first name is captured for order calling.
+- Customer first name is captured for order calling and must be trimmed non-empty, at most 100 characters, contain at least 2 letters, no digits, and only Unicode letters (including `ñ`), spaces, periods, hyphens, and apostrophes (owner-confirmed 2026-12-27; ADR-009). Invalid names show a clear error and block order confirmation; they are never silently changed or dropped.
 - The owner's confirmed product list and prices are the source of truth (prices confirmed as the current baseline 2026-12-25; HotBrew product/flavor names follow the printed board as instructed by the owner). Owner/Manager can still edit prices in the system; old orders keep snapshot prices.
 
 ### 5.2 Discount
@@ -115,6 +116,7 @@ Gate 2 permissions confirmed 2026-12-23: only the **Barista and Owner** can mark
 - Senior/PWD: **20% off the whole order**, including paid add-ons.
 - The cashier applies the discount after checking the physical ID.
 - Senior/PWD ID type (`senior`/`pwd`) and ID number are **optional** (owner-approved 2026-12-25): if the ID is shown and the number is entered, it is stored only on the `discounts` row; if left blank, the discount still applies. Never write it to `audit_logs`, reports, CSV exports, or logs; no ID image is captured.
+- When an ID number is entered, it must exactly match the 19-character format `RR-PPMM-BBB-NNNNNNN` — 2 digits, `-`, 4 digits, `-`, 3 digits, `-`, 7 digits (16 digits + 3 hyphens) — for both Senior and PWD (owner-confirmed 2026-12-27; ADR-009). Invalid input shows a clear error, blocks applying the discount, is never silently dropped or auto-stripped, is rejected by server validation and a PostgreSQL check constraint, and must be fixed or cleared (blanking it still allows the discount).
 
 ### 5.3 Payment
 
@@ -239,6 +241,7 @@ Unpaid → Paid → Partially Refunded → Refunded
 | BB-DEC-019 | Auth and data-access approach | Closed | Supabase Auth (`@supabase/ssr`) for staff sign-in; roles in app `users` table; server-side authorization; Drizzle ORM + `drizzle-kit` for PostgreSQL access/migrations; Data API lockdown with RLS no-policy + revoked `anon`/`authenticated` grants; ADR-007 approved 2026-12-24 |
 | BB-DEC-020 | Gate 4 policies and data rules | Closed | Password min 8/no forced rotation; Owner temp password + forced first-login change; 8-hour idle timeout; Owner MFA deferred; Manager menu edit; remake/Claimed permissions; negative stock block; whole units; free-text reasons; refund rounding rule; first name required; English UI; Net Sales/Top 5 definitions; retention; backup storage; Vitest + Playwright approved (Gate 4 review 2026-12-24) |
 | BB-DEC-021 | Price baseline and optional Senior/PWD ID capture | Closed | Owner-provided prices confirmed current baseline; HotBrew names from printed board as instructed (2026-12-25). Optional `discounts.id_type` (`senior`/`pwd`) + `id_number`; discount works with or without them; never in audit logs, reports, CSV, or logs; no ID image (owner-approved 2026-12-25) |
+| BB-DEC-022 | Order input validation (ID number and first name) | Closed | Senior/PWD ID number optional; blank allowed; if entered, exactly 19-char `RR-PPMM-BBB-NNNNNNN` (2-4-3-7 digits with hyphens) for both Senior and PWD; invalid rejected clearly, no auto-strip/silent drop; DB check constraint. First name: required, max 100 chars, at least 2 letters, no digits, Unicode letters/spaces/period/hyphen/apostrophe only; invalid rejected clearly; DB check constraint. Confirmed 2026-12-27; ADR-009; implemented 2026-12-27 (migration `0004_validation_hardening` applied to dev; invalid dev rows deleted after explicit owner approval) |
 
 ### Remaining open items
 
@@ -257,7 +260,7 @@ Resolved 2026-12-26: "Red Velvet" is the correct spelling; Crush Oreo is still c
 | Gate 3 — Architecture and technology decisions | ✅ Complete — ADR-006 accepted 2026-12-23 |
 | Gate 4 — Data, security, and experience design | ✅ Complete — owner review 2026-12-24; decisions approved |
 | Gate 5 — Implementation planning | ✅ Complete — 9 slices + Slice 1 scope approved 2026-12-24; recorded in `docs/implementation-plan.md` 2026-12-25 |
-| Gate 6 — Implementation | 🔄 In progress — Slice 1 committed/pushed 2026-12-26; Slice 2 approved, committed/pushed 2026-12-26; Slice 3 (order creation and pricing) implemented, verified on dev, and committed/pushed 2026-12-26 (`b02707e`); Slice 4 (Senior/PWD discount and manual payment recording) implemented, verified on dev 2026-12-26, approved, committed/pushed 2026-12-27 (`6c6493f`) |
+| Gate 6 — Implementation | 🔄 In progress — Slice 1 committed/pushed 2026-12-26; Slice 2 approved, committed/pushed 2026-12-26; Slice 3 (order creation and pricing) implemented, verified on dev, and committed/pushed 2026-12-26 (`b02707e`); Slice 4 (Senior/PWD discount and manual payment recording) implemented, verified on dev 2026-12-26, approved, committed/pushed 2026-12-27 (`6c6493f`); ADR-009 order input validation hardening implemented and verified 2026-12-27 (migration `0004_validation_hardening` applied to dev); Slice 5 next |
 | Gate 7 — Verification | ⬜ Not started |
 | Gate 8 — Deployment and operation | ⬜ Not started |
 

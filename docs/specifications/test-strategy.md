@@ -1,11 +1,11 @@
 # Test Strategy — Money, Refunds, Inventory, Permissions, and Failure Paths
 
-- **Status:** Reviewed — Gate 4 owner review complete 2026-12-24; optional Senior/PWD ID capture approved 2026-12-25; tooling approved, no tests or test tooling installed yet
-- **Version:** 0.3
-- **Last updated:** 2026-12-25
+- **Status:** Reviewed — Gate 4 owner review complete 2026-12-24; optional Senior/PWD ID capture approved 2026-12-25; Senior/PWD ID number format and customer first-name validation confirmed and implemented 2026-12-27; tooling installed and tests exist for Slices 1–4 plus ADR-009 validation hardening (see `docs/PROGRESS.md`)
+- **Version:** 0.4
+- **Last updated:** 2026-12-27
 - **Owner/reviewer:** Project owner
 - **Related requirements:** BB-FR-001..005, 007, 009..012, 014..019; BB-NFR-001..010
-- **Related ADRs:** ADR-002, ADR-003, ADR-004, ADR-005, ADR-006, ADR-007
+- **Related ADRs:** ADR-002, ADR-003, ADR-004, ADR-005, ADR-006, ADR-007, ADR-009
 
 ## 1. Purpose
 
@@ -32,7 +32,7 @@ Tooling is approved (Vitest + Playwright) but not installed yet; installation st
 
 ## 3. Test data and environments
 
-- **Synthetic data only:** fake customer first names, fake staff emails, fake ingredient names and quantities, fake notes, fake Senior/PWD ID numbers. Never copy real ingredient data, real customer names, real ID numbers, or real sales records into fixtures, screenshots, docs, or prompts.
+- **Synthetic data only:** fake customer first names (valid examples like `Jo-Ann`, `Maria`, `MJ`), fake staff emails, fake ingredient names and quantities, fake notes, fake Senior/PWD ID numbers in the synthetic format `RR-PPMM-BBB-NNNNNNN` (for example `12-3456-789-0123456`, which is not a real ID). Never copy real ingredient data, real customer names, real ID numbers, or real sales records into fixtures, screenshots, docs, or prompts.
 - **Separate databases:** integration tests run against the **development Supabase project** only (Supabase Free allows two projects: production + development), never the production database. Preview deployments must not point to production. Do not run destructive seed/reset operations without explicit approval.
 - **Clean up only what the test created:** use unique test run identifiers; avoid truncating shared tables. For integration tests, wrap where practical and delete test-created records in dependency order only if needed.
 - **Deterministic time:** money/report tests freeze the clock and verify Asia/Manila boundaries. Report date filters use Asia/Manila; database timestamps stay UTC.
@@ -46,7 +46,8 @@ Tooling is approved (Vitest + Playwright) but not installed yet; installation st
 |---|---|---|---|
 | Money and pricing | High | Category + size price; included add-on free; paid extras charged; same-name products distinct; discount first then truncate; snapshots protect old orders | Unit + integration |
 | Refunds | High | Per-unit even when line qty > 1; cap by ordered quantity and original payable; full refund = original payable; partial = discounted truncated price; final refund tops up to payable with remainder on the last refund line; cash only; after Claimed allowed with approval; concurrency safe | Unit + integration |
-| Payments and discounts | High | Manual payment wording; one payment per order; payment amount = payable; one Senior/PWD discount, no stacking; optional ID type/number saved only on discounts (never audit/reports/CSV/logs); audit rows | Integration + E2E |
+| Payments and discounts | High | Manual payment wording; one payment per order; payment amount = payable; one Senior/PWD discount, no stacking; optional ID type/number saved only on discounts (never audit/reports/CSV/logs); exact 19-character `RR-PPMM-BBB-NNNNNNN` ID format for Senior and PWD; blank ID allowed; invalid ID rejected clearly with DB constraint; audit rows | Unit + integration + E2E |
+| Order input validation | High | First name validation (required, max 100, at least 2 letters, no digits, allowed Unicode letters/spaces/period/hyphen/apostrophe) and ID number format enforced on client feedback, server, and DB check constraint; invalid rejected clearly, never silently dropped; valid punctuation/Unicode accepted | Unit + integration + E2E |
 | Permissions and auth | High | Full allowed/denied role matrix; unauthenticated denied; inactive/former staff denied; Barista payload has no prices/payments/reports; server denies direct calls | Unit + integration + E2E |
 | Fulfillment status | High | Strict transitions; cancel before payment; Preparing/Ready Barista/Owner only; full refund leaves queue and blocks Claimed; partial refund keeps remaining drinks moving | Integration + E2E |
 | Remake | High | Default remedy, no money moves; Pending appears on barista queue even after Claimed; Done by Barista/Owner only; no auto stock deduction | Integration + E2E |
@@ -66,8 +67,8 @@ Tooling is approved (Vitest + Playwright) but not installed yet; installation st
 - **MON-03:** Exact total already a whole peso → truncation ₱0.00; payable equals exact total. Decimal boundary like `.99` truncates down, never rounds up.
 - **MON-04:** Owner changes a price after an order exists → old order displays and reports original snapshot price; new order uses new price.
 - **MON-05:** Payment marking on `placed` order writes payment + status `paid` + audit in one transaction; forced failure rolls back all three. Second attempt/retry does not create a second payment.
-- **MON-06:** Discount on order writes discount + updated totals + audit; second discount on same order rejected; discount without correct role denied; discount applies with no ID fields; optional ID type/number stored only on `discounts` and absent from audit, reports, CSV, and logs.
-- **MON-07:** Senior/PWD discount with ID type/number → saved on discount row only; audit, reports, CSV, and logs exclude it; same action without ID fields succeeds with empty ID fields.
+- **MON-06:** Discount on order writes discount + updated totals + audit; second discount on same order rejected; discount without correct role denied; discount applies with no ID fields; optional ID type and valid synthetic-format number stored only on `discounts` and absent from audit, reports, CSV, and logs.
+- **MON-07:** Senior/PWD discount with ID type and valid synthetic-format ID number (for example `12-3456-789-0123456`) → saved on discount row only for both `senior` and `pwd`; audit, reports, CSV, and logs exclude it; same action without ID fields succeeds with empty ID fields; invalid ID number (letters, digits-only no hyphens, wrong grouping/length, extra spaces/symbols) shows a clear error, writes no discount/totals/audit, keeps the input for correction, and is rejected by a direct DB insert (check constraint).
 
 ### 5.2 Refunds and remakes
 
@@ -114,6 +115,11 @@ Tooling is approved (Vitest + Playwright) but not installed yet; installation st
 - **SEC-03:** Client bundle/environment check confirms DB URL and service-role/secret key are not exposed; mutation requests from a foreign origin are rejected (CSRF/origin check).
 - **REC-01:** Manual backup restore into a development project succeeds and app data matches; documented date/result in `PROGRESS.md` (before go-live).
 
+### 5.6 Order input validation
+
+- **VAL-01:** First name validation (owner-confirmed 2026-12-27): valid names like `Jo`, `MJ`, `Maria`, `Jo-Ann`, `Ma. Cristina`, `D'Angelo`, and `Peña` pass; invalid names like `A`, `1`, `123`, `Juan123`, blank/whitespace-only, punctuation-only (`@@`), or over 100 characters are rejected clearly by client and server, create no order row, and are rejected by a direct DB insert (check constraint). The value is trimmed at the edges but not silently changed/dropped.
+- **VAL-02:** Senior/PWD ID number validation (owner-confirmed 2026-12-27): blank/whitespace-only is allowed and stored as null; `RR-PPMM-BBB-NNNNNNN` format (2-4-3-7 digits separated by hyphens, 19 characters total) passes for both `senior` and `pwd`; invalid values (`asdasd`, `A`, `123-456`, digits-only without hyphens, wrong group lengths, 18/20 characters, internal spaces, extra symbols) fail on client, server, and direct DB insert; invalid input never silently drops the value or applies a discount.
+
 ## 6. Quality gates by stage
 
 1. **Per slice:** narrow unit tests for new rules + relevant integration tests; run affected tests, typecheck, lint, and build.
@@ -131,6 +137,8 @@ Tooling is approved (Vitest + Playwright) but not installed yet; installation st
 Resolved on 2026-12-24: test tooling approved (Vitest + Playwright, install in Slice 1); integration tests on the dev Supabase project; refund rounding rule and full-refund line allocation (REF-03 example above); negative stock blocked and stock reasons free text; Net Sales formula and Top 5 in the selected period; first name required; remake recorder/Claimed marker/Manager menu edit confirmed.
 
 Resolved on 2026-12-25: owner-provided prices confirmed as the current baseline (use them in fixtures); optional Senior/PWD ID type/number stored only on `discounts`, excluded from audit/reports/CSV/logs, with tests for both with-ID and without-ID discount paths (MON-06/MON-07).
+
+Resolved on 2026-12-27: Senior/PWD ID number must be blank or exactly `RR-PPMM-BBB-NNNNNNN` (2-4-3-7 digits, 19 characters, hyphens at fixed positions) for both Senior and PWD; first name must be at least 2 letters, no digits, max 100 characters, with Unicode letters/spaces/period/hyphen/apostrophe allowed. Tests must cover valid, invalid, and blank cases at unit, integration (including DB check constraints), and E2E levels; existing fixtures using `TEST-ID-...` must move to synthetic valid-format IDs (ADR-009).
 
 ## 8. Learning note
 

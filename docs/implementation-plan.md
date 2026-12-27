@@ -1,10 +1,10 @@
 # BigBrew — Implementation Plan (Gate 5)
 
-- **Status:** Approved in conversation 2026-12-24; recorded 2026-12-25
-- **Version:** 1.1
-- **Last updated:** 2026-12-25
+- **Status:** Approved in conversation 2026-12-24; recorded 2026-12-25; order input validation rules confirmed 2026-12-27 (ADR-009)
+- **Version:** 1.2
+- **Last updated:** 2026-12-27
 - **Owner:** Project owner
-- **Related:** `docs/PLAN.md`, `docs/PROGRESS.md`, `docs/TODO.md`, `docs/decisions/ADR-006`, `docs/decisions/ADR-007`, `docs/specifications/*`
+- **Related:** `docs/PLAN.md`, `docs/PROGRESS.md`, `docs/TODO.md`, `docs/decisions/ADR-006`, `docs/decisions/ADR-007`, `docs/decisions/ADR-009`, `docs/specifications/*`
 - **Applies to:** v1 only (staff-only, one branch, Next.js + TypeScript + Tailwind, Supabase Free PostgreSQL + Auth, Drizzle ORM, Vercel Hobby)
 
 ## 1. Purpose
@@ -139,7 +139,7 @@ Notes:
 
 - Migration: `orders`, `order_items`, `item_add_ons`, enums, checks, indexes per `data-model.md` §6.3. RLS lockdown.
 - Server pricing module (integer centavos): unit price = category+size base + paid add-on prices; line total = unit × quantity; subtotal = sum of line totals; discount 0; exact total = subtotal; payable = `floor(exact_total / 100) * 100`; rounding adjustment = exact − payable. Keep generic so Slice 4 reuses it.
-- Order confirmation transaction: validate first name (required, trimmed non-empty), active menu items/prices, size, sugar (25/50/75/100), Fruit Tea base required only for Fruit Tea, quantity ≥ 1, add-on rules (included row free with `price_centavos = 0`; extras paid); snapshot product/category/size/prices/notes; insert order + items + item add-ons under the client `idempotency_key` (duplicate key returns the existing order). Reject unavailable/changed items clearly instead of silently repricing.
+- Order confirmation transaction: validate first name (required; trimmed non-empty; max 100 chars; at least 2 letters; no digits; Unicode letters/spaces/period/hyphen/apostrophe only — owner-confirmed 2026-12-27, ADR-009; never silently drop/change), active menu items/prices, size, sugar (25/50/75/100), Fruit Tea base required only for Fruit Tea, quantity ≥ 1, add-on rules (included row free with `price_centavos = 0`; extras paid); snapshot product/category/size/prices/notes; insert order + items + item add-ons under the client `idempotency_key` (duplicate key returns the existing order). Reject unavailable/changed items clearly instead of silently repricing.
 - Cancel: `placed` order with no payment → `cancelled`; nothing else cancellable.
 - Mobile screens: first-name step/field, category grid, flavor list, drink options with live preview, cart review with Subtotal only + Edit/Remove + Add another drink, Confirm. Connection loss keeps the cart in memory, shows "No connection. Not saved yet.", retry uses same idempotency key. Buttons disabled while pending.
 - Order detail screen (Placed · Unpaid) showing lines and totals; primary actions appear in Slice 4.
@@ -149,7 +149,7 @@ Notes:
 **Acceptance criteria:**
 
 - **IP3-01:** Milk Tea Grande defaults to ₱39 + included Pearls free; extra Pearl adds ₱10; a mixed order subtotal equals the sum of line totals. *(AC-MENU-001/002/008; MON-02)*
-- **IP3-02:** Fruit Tea without Tea-Based/Water-Based cannot be confirmed; missing first name/size/sugar and quantity < 1 are rejected on the server. *(AC-MENU-003)*
+- **IP3-02:** Fruit Tea without Tea-Based/Water-Based cannot be confirmed; missing/invalid first name (single letter, digits, disallowed characters, over 100 chars), missing size/sugar, and quantity < 1 are rejected on the server. *(AC-MENU-003/011/012; BR-MENU-009; ADR-009)*
 - **IP3-03:** Confirming creates Placed order + items + add-ons in one transaction with snapshot prices; later menu price changes do not alter the order; unavailable items are rejected. *(MON-04)*
 - **IP3-04:** Same idempotency key retried/double-tapped returns the same order with no duplicate rows; forced failure rolls back all rows.
 - **IP3-05:** Barista cannot open order creation or read order prices; only Owner/Manager/Cashier can create/cancel orders.
@@ -168,7 +168,7 @@ Notes:
 **Scope:**
 
 - Migration: `payments`, `discounts`, enums, `UNIQUE(order_id)`, checks per `data-model.md` §6.4. RLS lockdown.
-- Discount action (Owner/Manager/Cashier): only on an unpaid Placed order with no existing discount; writes `discounts` row (20% of subtotal; optional `id_type` (`senior`/`pwd`) and `id_number` when the ID is shown — validated, trimmed, max length, never in audit/reports/CSV/logs), recalculates `discount_centavos`, `exact_total_centavos`, `payable_centavos`, `rounding_adjustment_centavos`, audit — one transaction. No stacking; second attempt rejected. Confirmation sheet reminds ID check; ID type/number fields are optional and never block the discount; no ID image is captured.
+- Discount action (Owner/Manager/Cashier): only on an unpaid Placed order with no existing discount; writes `discounts` row (20% of subtotal; optional `id_type` (`senior`/`pwd`) and `id_number` when the ID is shown — blank allowed; otherwise after trimming must exactly match 19-character `RR-PPMM-BBB-NNNNNNN` (2-4-3-7 digits with hyphens) for both Senior and PWD — owner-confirmed 2026-12-27, ADR-009; invalid rejected clearly with no auto-strip/silent drop; DB check constraint; never in audit/reports/CSV/logs), recalculates `discount_centavos`, `exact_total_centavos`, `payable_centavos`, `rounding_adjustment_centavos`, audit — one transaction. No stacking; second attempt rejected. Confirmation sheet reminds ID check; ID type/number fields are optional and blank ID never blocks the discount; invalid entered ID blocks until fixed or cleared; no ID image is captured.
 - Payment action (Owner/Manager/Cashier): choose Cash or GCash; confirmation sheet shows method + payable and GCash reminder that the system does not verify; transaction inserts `payments` (`status = manual_paid`, `amount = payable`), updates `orders.fulfillment_status` `placed → paid` (conditional update), writes audit. Duplicate/retry returns conflict/current state — never a second payment. Cannot mark paid when cancelled.
 - Order screen states: Unpaid/Paid shown separately from fulfillment; money state derived (Unpaid/Paid; refund states come in Slice 6). Wording check across UI.
 - Barista role has no access to discount/payment actions or data.
@@ -178,14 +178,14 @@ Notes:
 **Acceptance criteria:**
 
 - **IP4-01:** ₱71.00 order with Senior/PWD → discount ₱14.20, exact ₱56.80, truncation ₱0.80, payable ₱56.00; same truncation for Cash and GCash. *(AC-PAY-003; MON-01; MON-03)*
-- **IP4-02:** Discount writes discount row + totals + audit atomically; second discount rejected; discount succeeds with empty ID fields; optional Senior/PWD ID type/number is saved only on `discounts` and never appears in audit, reports, CSV, or logs; Barista denied, Cashier/Manager/Owner allowed. *(MON-06; MON-07; AC-PAY-015/016)*
+- **IP4-02:** Discount writes discount row + totals + audit atomically; second discount rejected; discount succeeds with empty ID fields; optional Senior/PWD ID type and valid-format number are saved only on `discounts` and never appear in audit, reports, CSV, or logs; invalid ID number is rejected clearly with no discount/totals/audit changes and no silent drop; Barista denied, Cashier/Manager/Owner allowed. *(MON-06; MON-07; VAL-02; AC-PAY-015/016/017/018/019; BR-DISC-004; ADR-009)*
 - **IP4-03:** Marking paid writes payment (method, amount = payable, marked_by, time) + status `paid` + audit in one transaction; forced failure rolls back all three; second attempt/retry creates no second payment; amount always equals payable. *(MON-05)*
 - **IP4-04:** GCash payment is labelled "manually marked as paid" everywhere; word "verified" never appears for payments. *(AC-PAY-001/002; BB-NFR-002)*
 - **IP4-05:** Payment amount mismatch, unpaid/cancelled/already-paid orders are rejected cleanly.
 
-**Security checks:** permission helper on discount/payment actions; server recalculation only; `UNIQUE(order_id)` + conditional status update for idempotency; audit atomicity; optional ID type/number validated (max length, trimmed), kept only on `discounts`, excluded from audit payloads/logs/reports/CSV, role-limited display (not Barista); no secrets/card data/ID images; RLS lockdown.
+**Security checks:** permission helper on discount/payment actions; server recalculation only; `UNIQUE(order_id)` + conditional status update for idempotency; audit atomicity; optional ID number blank or exact 19-character `RR-PPMM-BBB-NNNNNNN` format (server + DB check, no auto-strip/silent drop, errors don't echo it), kept only on `discounts`, excluded from audit payloads/logs/reports/CSV, role-limited display (not Barista); no secrets/card data/ID images; RLS lockdown. Before adding DB constraints, inspect existing dev rows and get explicit owner approval before any cleanup.
 
-**Tests:** unit — discount/truncation math including already-whole totals and `.99` boundaries; optional ID field validation; integration — discount + payment transactions, discount with and without ID fields, audit/report/CSV exclusion of ID number, duplicate prevention, rollback, audit, permission denials; E2E — apply discount (with and without ID fields), mark GCash paid, see wording and paid state.
+**Tests:** unit — discount/truncation math including already-whole totals and `.99` boundaries; optional ID field validation (valid format for Senior/PWD, blank allowed, invalid rejected); first-name validation; integration — discount + payment transactions, discount with and without ID fields, invalid ID/first-name rejection including direct DB check constraints, audit/report/CSV exclusion of ID number, duplicate prevention, rollback, audit, permission denials; E2E — apply discount (with valid ID fields and blank ID), invalid ID shows clear error and does not apply, invalid first name blocks order confirmation, mark GCash paid, see wording and paid state.
 
 ---
 
@@ -360,6 +360,12 @@ Confirmed 2026-12-26:
 - "Red Velvet" is the correct spelling (not "Rev Velvet").
 - Crush Oreo is still current (₱15).
 - Whipped Cream is included-only for Praf, not a paid extra: 9 `add_ons` rows = 8 paid extras + Whipped Cream (`is_extra = false`).
+
+Confirmed 2026-12-27 (ADR-009, docs updated before code):
+
+- Senior/PWD ID number is optional; blank allowed; when entered must exactly match `RR-PPMM-BBB-NNNNNNN` (2-4-3-7 digits separated by hyphens = 16 digits + 3 hyphens = 19 characters) for both Senior and PWD; invalid rejected clearly, never silently dropped/auto-stripped; server validation + DB check constraint; mobile input hint must allow hyphens.
+- Customer first name is required after trim; max 100 characters; at least 2 letters; no digits; allowed Unicode letters (including `ñ`), spaces, periods, hyphens, apostrophes; invalid rejected clearly, never silently changed/dropped; server validation + DB check constraint.
+- Validation hardening implemented 2026-12-27: shared server/client validation, PostgreSQL check constraints (`drizzle/0004_validation_hardening.sql` applied to dev), mobile helper/errors and hyphen-permitting ID input, unit/integration/E2E tests, synthetic valid fixtures. Existing invalid dev rows were inspected and deleted after explicit owner approval before migration.
 
 Still open:
 

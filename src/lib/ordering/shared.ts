@@ -51,7 +51,8 @@ export const FRUIT_TEA_CATEGORY_NAME = 'Fruit Tea';
 export const MAX_LINE_QUANTITY = 99;
 export const MAX_NOTE_LENGTH = 200;
 export const MAX_LINE_ITEMS = 50;
-export const MAX_DISCOUNT_ID_NUMBER_LENGTH = 64;
+export const DISCOUNT_ID_NUMBER_LENGTH = 19;
+export const DISCOUNT_ID_NUMBER_FORMAT_HINT = 'RR-PPMM-BBB-NNNNNNN';
 // Database integer maximum, so unit/line/order centavos fit the integer columns.
 export const MAX_CENTAVOS = 2_147_483_647;
 
