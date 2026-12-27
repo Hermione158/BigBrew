@@ -1,15 +1,15 @@
 # BigBrew — To-Do and Next Actions
 
 - **Status:** Living document
-- **Last updated:** 2026-12-26
+- **Last updated:** 2026-12-27
 - **How to use:** Keep this short. Move finished items to `docs/PROGRESS.md`; do not leave completed work here.
 
-## 1. Now — Slice 4 review, then Slice 5
+## 1. Now — Slice 5
 
-Gate 6 in progress. **Slice 1 (auth, roles, staff accounts)**, **Slice 2 (menu catalog and menu/price management)**, and **Slice 3 (order creation and pricing)** are committed/pushed (details/evidence in `docs/PROGRESS.md` §0). Slice 3 was approved and pushed 2026-12-26 as `b02707e`; it includes the Praf Cream-Based/Coffee-Based flavor separation, server-side order pricing, snapshot prices, idempotency, cancellation, and tests. Menu seeded (5 categories, 46 flavors, 2 sizes, 8 paid extras + included-only Whipped Cream, 5 inclusions). **Slice 4 is implemented and verified on dev 2026-12-26, awaiting owner review/approval and commit.**
+Gate 6 in progress. **Slice 1 (auth, roles, staff accounts)**, **Slice 2 (menu catalog and menu/price management)**, **Slice 3 (order creation and pricing)**, and **Slice 4 (Senior/PWD discount and manual payment recording)** are implemented, verified on dev, and committed/pushed (details/evidence in `docs/PROGRESS.md` §0). Slice 4 was approved, committed and pushed 2026-12-27 as `6c6493f`. **Slice 5 is next.**
 
-- [x] **Slice 4 — Senior/PWD discount and manual payment recording** (`docs/implementation-plan.md` §5 Slice 4): implemented and verified on dev 2026-12-26 (migration `0003_discounts_payments`, discount/payment actions, order screen UI, unit/integration/E2E tests; details in `docs/PROGRESS.md` §0). **Not committed/pushed — awaiting owner approval.**
-- [ ] Owner review/approve Slice 4; then commit and push (not without explicit approval).
+- [x] **Slice 4 — Senior/PWD discount and manual payment recording** (`docs/implementation-plan.md` §5 Slice 4): implemented and verified on dev 2026-12-26 (migration `0003_discounts_payments`, discount/payment actions, order screen UI, unit/integration/E2E tests; details in `docs/PROGRESS.md` §0). Approved, committed and pushed 2026-12-27 (`6c6493f`).
+- [ ] Confirm validation rules raised 2026-12-27 before changing: Senior/PWD ID number digits-only? Customer first name minimum 2 letters and no digits? Current specs only require trimmed non-empty.
 - [ ] Start **Slice 5 — Barista queue and fulfillment statuses** (`docs/implementation-plan.md` §5 Slice 5), then Slice 6+: refunds/remakes, inventory, reports, audit/hardening.
 
 ## 2. Before go-live (deferred until Slice 9/Gate 8)
@@ -21,13 +21,14 @@ Gate 6 in progress. **Slice 1 (auth, roles, staff accounts)**, **Slice 2 (menu c
 ## 3. Remaining owner confirmations
 
 - [ ] Confirm the **report priority order**.
+- [ ] Confirm validation rules raised 2026-12-27: should Senior/PWD ID number accept digits only, and should customer first name require at least 2 letters with no digits?
 
 ## 4. Later — Implementation slices (Gate 5 plan approved 2026-12-24)
 
 - [x] Slice 1: authentication, roles, and staff accounts (implemented, verified on dev, committed/pushed 2026-12-26).
 - [ ] Slice 2: menu catalog and menu/prices management (implemented, verified on dev, committed/pushed 2026-12-26).
 - [x] Slice 3: order creation and pricing (implemented and verified on dev 2026-12-26; approved, committed/pushed as `b02707e` 2026-12-26).
-- [x] Slice 4: Senior/PWD discount and manual payment recording (implemented and verified on dev 2026-12-26; awaiting owner review/approval/commit).
+- [x] Slice 4: Senior/PWD discount and manual payment recording (implemented and verified on dev 2026-12-26; approved, committed/pushed as `6c6493f` 2026-12-27).
 - [ ] Slice 5: barista queue and fulfillment statuses.
 - [ ] Slice 6: refund and remake handling.
 - [ ] Slice 7: ingredient inventory, stock movements, low stock, stock log.
@@ -50,4 +51,4 @@ Gate 6 in progress. **Slice 1 (auth, roles, staff accounts)**, **Slice 2 (menu c
 - Product rules confirmed 2026-12-24/25: prices baseline, optional Senior/PWD ID fields only on `discounts`, refund rounding/remake rules, stock rules, Net Sales/Top 5, retention, backup storage — see `docs/PROGRESS.md` §1.
 - [x] Slice 3 implemented and verified on dev 2026-12-26: migration `0002_orders` applied; typecheck/lint/build pass; `npm test` 9 files, 109 passed + 1 expected skip; order E2E 2 passed against production build on port 3100 (including Praf Cream-Based then Coffee-Based flavor groups). Approved, committed and pushed as `b02707e` 2026-12-26.
 - Product rules confirmed 2026-12-26: "Red Velvet" spelling, Crush Oreo still current (₱15), Whipped Cream included-only for Praf (8 paid extras + Whipped Cream; ADR-008); no free extras (paid extras price above 0; quantity 1–99; note max 200 chars; audit order creation).
-- [x] Slice 4 implemented and verified on dev 2026-12-26: migration `0003_discounts_payments` applied; typecheck/lint/build pass; `npm test` 9 files, 118 passed + 1 expected skip; 4 order E2E tests passed against production build on port 3100 (discount math, audited without ID data, manual payment wording, Cash/GCash). **Not committed/pushed — awaiting owner approval.**
+- [x] Slice 4 implemented, verified on dev, approved, committed and pushed 2026-12-27 as `6c6493f`: migration `0003_discounts_payments` applied; typecheck/lint/build pass; `npm test` 9 files, 118 passed + 1 expected skip; 4 order E2E tests passed against production build on port 3100 (discount math, audited without ID data, manual payment wording, Cash/GCash).

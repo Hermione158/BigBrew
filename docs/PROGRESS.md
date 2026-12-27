@@ -1,9 +1,9 @@
 # BigBrew — Progress and Session Handoff
 
-- **Last updated:** 2026-12-26
-- **Overall status:** Gates 0–5 complete. Gate 6 in progress — **Slice 1 (authentication, roles, staff accounts)** committed/pushed 2026-12-26 (`29d56ff`); **Slice 2 (menu catalog and menu/price management)** approved, committed/pushed 2026-12-26 (`30928e0`); **Slice 3 (order creation and pricing)** approved, committed/pushed 2026-12-26 (`b02707e`); **Slice 4 (Senior/PWD discount and manual payment recording)** implemented and verified on the dev Supabase project 2026-12-26, **awaiting owner review/approval — not committed**.
+- **Last updated:** 2026-12-27
+- **Overall status:** Gates 0–5 complete. Gate 6 in progress — **Slice 1 (authentication, roles, staff accounts)** committed/pushed 2026-12-26 (`29d56ff`); **Slice 2 (menu catalog and menu/price management)** approved, committed/pushed 2026-12-26 (`30928e0`); **Slice 3 (order creation and pricing)** approved, committed/pushed 2026-12-26 (`b02707e`); **Slice 4 (Senior/PWD discount and manual payment recording)** implemented and verified on the dev Supabase project 2026-12-26, approved and committed/pushed 2026-12-27 (`6c6493f`).
 - **Current SDLC phase:** Gate 6 — Implementation
-- **Current task:** Slice 4 — owner review, then Slice 5 (barista queue and fulfillment statuses)
+- **Current task:** Slice 4 committed/pushed; next is Slice 5 (barista queue and fulfillment statuses)
 
 > This is a concise handoff, not a conversation transcript. Update it after every meaningful session. Never invent completed work or test results.
 
@@ -61,7 +61,7 @@
 
 ### Not done / deferred
 
-- Slice 4 is **not committed/pushed** — awaiting owner review/approval.
+- Slice 4 is committed/pushed on `main` as `6c6493f` (2026-12-27).
 - Slice 5+ (barista queue and fulfillment statuses, refunds/remakes, inventory, reports, hardening) not started.
 - Owner manual phone check of `/orders/new`, `/orders/[id]`, `/menu` remains optional/recommended.
 - Supabase production project, manual backup/restore procedure + drill, Owner MFA, CI remain deferred as previously agreed.
@@ -89,9 +89,9 @@
 
 ## 2. Repository and implementation state
 
-- **Git:** repository `C:\Users\micha\Downloads\BigBrew_Project` (own repo, `main`), last pushed commit `ced730d docs: mark Slice 3 committed and pushed` (Slice 3 feature commit `b02707e`; Slice 2 `30928e0`; Slice 1 `29d56ff`; earlier `c2a732f`, `7a05a17`, `6140cb5`).
-- **Working tree (uncommitted Slice 4):** modified `src/db/schema.ts`, `src/lib/ordering/pricing.ts`, `src/lib/ordering/shared.ts`, `src/lib/ordering/orders.ts`, `src/lib/validation.ts`, `src/app/(app)/orders/actions.ts`, `src/app/(app)/orders/[id]/page.tsx`, tests (`tests/unit/ordering.test.ts`, `tests/integration/orders.test.ts`, `tests/integration/security.test.ts`, `tests/e2e/orders.spec.ts`), `drizzle/meta/_journal.json`; new `drizzle/0003_discounts_payments.sql`, `drizzle/meta/0003_snapshot.json`, `src/app/(app)/orders/[id]/order-payment-actions.tsx`; plus docs updated in this session (`docs/PROGRESS.md`, `docs/TODO.md`, `docs/PLAN.md`). `.env.local` is ignored and was never staged.
-- **Docs status update:** Slice 4 marked implemented/verified on dev 2026-12-26, awaiting review/approval/commit; Slice 5 set as next after approval.
+- **Git:** repository `C:\Users\micha\Downloads\BigBrew_Project` (own repo, `main`), last pushed commit `6c6493f` (Slice 4 feature commit; Slice 3 `b02707e`; Slice 2 `30928e0`; Slice 1 `29d56ff`; earlier `c2a732f`, `7a05a17`, `6140cb5`).
+- **Working tree:** clean after the Slice 4 commit (`6c6493f`) and its docs status update. Slice 4 changed `src/db/schema.ts`, `src/lib/ordering/pricing.ts`, `src/lib/ordering/shared.ts`, `src/lib/ordering/orders.ts`, `src/lib/validation.ts`, `src/app/(app)/orders/actions.ts`, `src/app/(app)/orders/[id]/page.tsx`, tests (`tests/unit/ordering.test.ts`, `tests/integration/orders.test.ts`, `tests/integration/security.test.ts`, `tests/e2e/orders.spec.ts`), `drizzle/meta/_journal.json`; added `drizzle/0003_discounts_payments.sql`, `drizzle/meta/0003_snapshot.json`, `src/app/(app)/orders/[id]/order-payment-actions.tsx`; plus docs (`docs/PROGRESS.md`, `docs/TODO.md`, `docs/PLAN.md`). `.env.local` is ignored and was never staged.
+- **Docs status update:** Slice 4 approved, committed and pushed 2026-12-27 (`6c6493f`); Slice 5 is next.
 - **Local env names:** `NEXT_PUBLIC_SUPABASE_URL`, `NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY`, `SUPABASE_SECRET_KEY`, `DATABASE_URL` (transaction pooler 6543 + `?sslmode=require`). No secrets are recorded in docs.
 - **Development Supabase project:** created 2026-12-25 (`bigbrew-dev`), public signup disabled, automatic RLS/table grants off, Data API on but blocked for app tables via grants + RLS. Migrations `0000` + `0001` + `0002` + `0003_discounts_payments` applied; menu seeded; real dev Owner seeded by owner (owner-reported, not re-checked here).
 - **Production Supabase project:** not created (deferred).
@@ -100,19 +100,20 @@
 
 ## 3. Documentation changed this session (2026-12-26)
 
-- `docs/PROGRESS.md`, `docs/TODO.md`, and `docs/PLAN.md` status (Gate 6/Slice 4 implemented and verified on dev; awaiting approval/commit). No specification or ADR change was needed for Slice 4.
+- `docs/PROGRESS.md`, `docs/TODO.md`, and `docs/PLAN.md` status (Gate 6/Slice 4 implemented, verified on dev, approved, committed/pushed as `6c6493f`). No specification or ADR change was needed for Slice 4.
 
 ## 4. Tests and verification status (cumulative)
 
 - Typecheck, lint, build, unit + integration tests pass on dev: `npm test` — 9 files, 118 passed, 1 expected skip. E2E orders — 4 passed against production build on port 3100. E2E menu/auth were not rerun this session.
 - Security controls implemented/tested on dev: RLS + revoked grants + Data API block on all 12 app tables (adds `payments`, `discounts`), active-profile gating, idle signed cookie, generic sign-in errors, server-side permission + state checks on menu/order/discount/payment actions, audit rows for menu changes, order creation, cancellation, discount, and payment without secrets/ID numbers, audit-failure rollback, unique order payment/discount, last-Owner guard, Auth bans on deactivate, secure production cookies, secret scan clean (Slice 1).
-- Not verified: real-device shop workflow; production Supabase/Vercel deployment; backup/restore drill; Owner MFA; report priority order; auth/menu E2E reruns after later nav changes; Slice 4 not yet committed/pushed.
+- Not verified: real-device shop workflow; production Supabase/Vercel deployment; backup/restore drill; Owner MFA; report priority order; auth/menu E2E reruns after later nav changes; ID-number digits-only and first-name letter validation (owner question raised 2026-12-27; not implemented).
 
 ## 5. Open questions and blockers
 
 Owner/business:
 
 - Report priority order (not blocking Slice 5).
+- Confirm exact validation rules raised 2026-12-27: should Senior/PWD ID number be digits-only (and what min/max length), and should customer first name require at least 2 letters with no digits? Current specs only require trimmed non-empty (`id_number` max 64; `customer_first_name` max 100 in app validation).
 
 Before go-live (Gate 8):
 
@@ -122,7 +123,7 @@ Before go-live (Gate 8):
 
 Immediate:
 
-- [ ] Owner review/approval of Slice 4; then commit and push (awaiting explicit approval).
+- [x] Slice 4 approved, committed and pushed 2026-12-27 (`6c6493f`).
 - [x] Slice 3 approved, committed and pushed 2026-12-26 (`b02707e`).
 - [x] Slice 2 approved and committed/pushed 2026-12-26 (`30928e0`).
 - [x] Slice 1 committed and pushed 2026-12-26 (`29d56ff`).
@@ -130,14 +131,13 @@ Immediate:
 
 ## 6. Recommended next task
 
-1. Review Slice 4 against `docs/implementation-plan.md` §5 Slice 4, `payments-discounts-refunds.md`, `data-model.md` §6.4, and `roles-permissions.md` §3; then, after explicit owner approval, commit/push.
-2. Start **Slice 5 — Barista queue and fulfillment statuses** (`docs/implementation-plan.md` §5 Slice 5; `ux-flows.md` §7; `roles-permissions.md` §3): queue queries (Paid → Preparing → Ready, Barista projection omits prices/discounts/payment/reports/audit), server actions `paid → preparing` and `preparing → ready` (Barista/Owner only) and `ready → claimed` (Owner/Manager/Cashier), conditional updates with conflict refresh, audit status changes, queue/detail mobile UI. Keep money state derived in the read model. Later Slice 6 refunds will exclude fully refunded orders from the queue and block claiming them.
+1. Start **Slice 5 — Barista queue and fulfillment statuses** (`docs/implementation-plan.md` §5 Slice 5; `ux-flows.md` §7; `roles-permissions.md` §3): queue queries (Paid → Preparing → Ready, Barista projection omits prices/discounts/payment/reports/audit), server actions `paid → preparing` and `preparing → ready` (Barista/Owner only) and `ready → claimed` (Owner/Manager/Cashier), conditional updates with conflict refresh, audit status changes, queue/detail mobile UI. Keep money state derived in the read model. Later Slice 6 refunds will exclude fully refunded orders from the queue and block claiming them.
 
 ## 7. Session handoff
 
 ### Start here next session
 
-Read `AGENTS.md`, `docs/PLAN.md`, this file, and `docs/TODO.md`. Verify the working tree/commit state first — Slice 4 is implemented and tested but **uncommitted** pending owner approval. Then open `docs/implementation-plan.md` §5 Slice 5 and the relevant specs.
+Read `AGENTS.md`, `docs/PLAN.md`, this file, and `docs/TODO.md`. Verify the working tree/commit state first — Slice 4 is committed/pushed as `6c6493f`. Then open `docs/implementation-plan.md` §5 Slice 5 and the relevant specs.
 
 ### Important context to preserve
 
@@ -157,4 +157,4 @@ Read `AGENTS.md`, `docs/PLAN.md`, this file, and `docs/TODO.md`. Verify the work
 
 ### Current verification status
 
-Slices 1–3 are committed/pushed (`29d56ff`, `30928e0`, `b02707e`). Slice 4 is implemented and verified on dev per §0 (typecheck, lint, build pass; migration `0003_discounts_payments` applied to dev; `npm test` 9 files = 118 passed + 1 expected skip; 4 Playwright order E2E tests passed against production build on port 3100) but **uncommitted**. All later slices and production setup remain unverified/not started.
+Slices 1–4 are committed/pushed (`29d56ff`, `30928e0`, `b02707e`, `6c6493f`). Slice 4 is implemented and verified on dev per §0 (typecheck, lint, build pass; migration `0003_discounts_payments` applied to dev; `npm test` 9 files = 118 passed + 1 expected skip; 4 Playwright order E2E tests passed against production build on port 3100). All later slices and production setup remain unverified/not started.

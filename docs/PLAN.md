@@ -3,7 +3,7 @@
 - **Project name:** BigBrew POS and Inventory System
 - **Document status:** Baseline v1 — owner-confirmed 2026-12-22; Gate 2–3 decisions approved 2026-12-23; BB-DEC-019 (Supabase Auth + Drizzle ORM) approved 2026-12-24; Gate 4 outputs reviewed and decisions approved 2026-12-24; Gate 5 plan recorded 2026-12-25; price baseline confirmed and optional Senior/PWD ID capture approved 2026-12-25
 - **Last updated:** 2026-12-26
-- **Project phase:** Gates 0–5 complete; Gate 6 in progress (Slice 1 committed/pushed; Slice 2 committed/pushed; Slice 3 committed/pushed; Slice 4 implemented and verified on dev 2026-12-26, awaiting owner review/approval/commit)
+- **Project phase:** Gates 0–5 complete; Gate 6 in progress (Slice 1 committed/pushed; Slice 2 committed/pushed; Slice 3 committed/pushed; Slice 4 approved, committed and pushed 2026-12-27 as `6c6493f`)
 - **Project type:** Self-project for capstone preparation (no fixed deadline)
 
 > This plan records what the owner confirmed during discovery on 2026-12-22. Items marked **Open** must not be treated as decided. Do not implement a business rule until its source and owner approval are recorded.
@@ -257,7 +257,7 @@ Resolved 2026-12-26: "Red Velvet" is the correct spelling; Crush Oreo is still c
 | Gate 3 — Architecture and technology decisions | ✅ Complete — ADR-006 accepted 2026-12-23 |
 | Gate 4 — Data, security, and experience design | ✅ Complete — owner review 2026-12-24; decisions approved |
 | Gate 5 — Implementation planning | ✅ Complete — 9 slices + Slice 1 scope approved 2026-12-24; recorded in `docs/implementation-plan.md` 2026-12-25 |
-| Gate 6 — Implementation | 🔄 In progress — Slice 1 committed/pushed 2026-12-26; Slice 2 approved, committed/pushed 2026-12-26; Slice 3 (order creation and pricing) implemented, verified on dev, and committed/pushed 2026-12-26 (`b02707e`); Slice 4 (Senior/PWD discount and manual payment recording) implemented and verified on dev 2026-12-26, awaiting owner review/approval/commit |
+| Gate 6 — Implementation | 🔄 In progress — Slice 1 committed/pushed 2026-12-26; Slice 2 approved, committed/pushed 2026-12-26; Slice 3 (order creation and pricing) implemented, verified on dev, and committed/pushed 2026-12-26 (`b02707e`); Slice 4 (Senior/PWD discount and manual payment recording) implemented, verified on dev 2026-12-26, approved, committed/pushed 2026-12-27 (`6c6493f`) |
 | Gate 7 — Verification | ⬜ Not started |
 | Gate 8 — Deployment and operation | ⬜ Not started |
 
