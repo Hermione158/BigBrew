@@ -1,9 +1,9 @@
 # BigBrew — Progress and Session Handoff
 
 - **Last updated:** 2026-12-28
-- **Overall status:** Gates 0–5 complete. Gate 6 in progress — **Slice 1 (authentication, roles, staff accounts)** committed/pushed 2026-12-26 (`29d56ff`); **Slice 2 (menu catalog and menu/price management)** approved, committed/pushed 2026-12-26 (`30928e0`); **Slice 3 (order creation and pricing)** approved, committed/pushed 2026-12-26 (`b02707e`); **Slice 4 (Senior/PWD discount and manual payment recording)** implemented and verified on the dev Supabase project 2026-12-26, approved and committed/pushed 2026-12-27 (`6c6493f`); **ADR-009 order input validation hardening** implemented, verified, committed/pushed 2026-12-27 (`39de4b2`); **Slice 5 (Barista queue and fulfillment statuses)** implemented, verified, approved, committed/pushed 2026-12-27 (`51501b2`); **Slice 6 (Refund and remake handling)** implemented and verified on the dev Supabase project 2026-12-28, **awaiting owner review/approval (uncommitted)**.
+- **Overall status:** Gates 0–5 complete. Gate 6 in progress — **Slice 1 (authentication, roles, staff accounts)** committed/pushed 2026-12-26 (`29d56ff`); **Slice 2 (menu catalog and menu/price management)** approved, committed/pushed 2026-12-26 (`30928e0`); **Slice 3 (order creation and pricing)** approved, committed/pushed 2026-12-26 (`b02707e`); **Slice 4 (Senior/PWD discount and manual payment recording)** implemented and verified on the dev Supabase project 2026-12-26, approved and committed/pushed 2026-12-27 (`6c6493f`); **ADR-009 order input validation hardening** implemented, verified, committed/pushed 2026-12-27 (`39de4b2`); **Slice 5 (Barista queue and fulfillment statuses)** implemented, verified, approved, committed/pushed 2026-12-27 (`51501b2`); **Slice 6 (Refund and remake handling)** implemented, verified on the dev Supabase project, approved, committed/pushed 2026-12-28 (`911438e`).
 - **Current SDLC phase:** Gate 6 — Implementation
-- **Current task:** Slice 6 implemented and verified 2026-12-28; owner review/approval pending; next is Slice 7 — Ingredient inventory, stock movements, low stock, stock log.
+- **Current task:** Slice 6 completed and committed 2026-12-28; next is Slice 7 — Ingredient inventory, stock movements, low stock, stock log.
 
 > This is a concise handoff, not a conversation transcript. Update it after every meaningful session. Never invent completed work or test results.
 
@@ -55,7 +55,8 @@
 
 ### Not done / pending
 
-- Slice 6 is **not committed/pushed**; owner review and approval needed first. (Working tree also still contains the 2 pre-existing cosmetic edits in `scripts/migrate.ts` and `src/lib/ordering/pricing.ts`, left untouched.)
+- Slice 6 approved, committed and pushed 2026-12-28 as `911438e` (docs status commit follows).
+- Working tree still contains the 2 pre-existing cosmetic edits in `scripts/migrate.ts` and `src/lib/ordering/pricing.ts`, left untouched and unstaged.
 - Slice 7+ and production setup not started.
 
 ## 0.1 Historical record (2026-12-27) — Slice 5: Barista queue and fulfillment statuses
@@ -220,9 +221,9 @@
 
 ## 2. Repository and implementation state
 
-- **Git:** repository `C:\Users\micha\Downloads\BigBrew_Project` (own repo, `main`), Slice 5 feature commit `51501b2` (committed/pushed 2026-12-27). Validation hardening `39de4b2`; Slice 4 `6c6493f`; Slice 3 `b02707e`; Slice 2 `30928e0`; Slice 1 `29d56ff`; earlier `c2a732f`, `7a05a17`, `6140cb5`.
-- **Working tree:** dirty with uncommitted Slice 6 code/docs/migration (`drizzle/0005_refunds_remakes.sql`, schema, ordering/shared/refunds, validation, refund actions, order detail + queue UI, tests, docs) plus 2 pre-existing cosmetic edits preserved untouched (`scripts/migrate.ts` trailing space, `src/lib/ordering/pricing.ts` removed blank line). `.env.local` is ignored and was never staged.
-- **Docs status update:** Slice 5 approved, committed/pushed 2026-12-27 (`51501b2`). Slice 6 implemented and verified 2026-12-28, awaiting owner review/approval before commit/push.
+- **Git:** repository `C:\Users\micha\Downloads\BigBrew_Project` (own repo, `main`), Slice 6 feature commit `911438e` (committed/pushed 2026-12-28); Slice 5 `51501b2` (2026-12-27); validation hardening `39de4b2`; Slice 4 `6c6493f`; Slice 3 `b02707e`; Slice 2 `30928e0`; Slice 1 `29d56ff`; earlier `c2a732f`, `7a05a17`, `6140cb5`.
+- **Working tree:** only the 2 pre-existing cosmetic edits remain uncommitted and unstaged (`scripts/migrate.ts` trailing space, `src/lib/ordering/pricing.ts` removed blank line), preserved untouched. Slice 6 code/docs/migration (`drizzle/0005_refunds_remakes.sql` etc.) committed/pushed as `911438e`. `.env.local` is ignored and was never staged.
+- **Docs status update:** Slice 6 approved, committed/pushed 2026-12-28 (`911438e`). Slice 7 next.
 - **Local env names:** `NEXT_PUBLIC_SUPABASE_URL`, `NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY`, `SUPABASE_SECRET_KEY`, `DATABASE_URL` (transaction pooler 6543 + `?sslmode=require`). No secrets are recorded in docs.
 - **Development Supabase project:** created 2026-12-25 (`bigbrew-dev`), public signup disabled, automatic RLS/table grants off, Data API on but blocked for app tables via grants + RLS. Migrations `0000` + `0001` + `0002` + `0003_discounts_payments` + `0004_validation_hardening` + `0005_refunds_remakes` applied; menu seeded; real dev Owner seeded by owner (owner-reported, not re-checked here). Existing invalid dev rows were inspected and deleted with explicit owner approval before migration `0004`.
 - **Production Supabase project:** not created (deferred).
@@ -284,18 +285,17 @@ Immediate:
 - [x] 2026-12-27 validation rules confirmed and documented (docs-only; ADR-009, ADR-004 amendment, specs/PLAN/PROGRESS/TODO).
 - [x] Implement 2026-12-27 order input validation hardening and verify (server validation + DB check constraints `0004` + mobile UI + unit/integration/E2E tests). Committed/pushed 2026-12-27 (`39de4b2`).
 - [x] Slice 5 — Barista queue and fulfillment statuses implemented, verified, approved, committed/pushed 2026-12-27 (`51501b2`).
-- [x] Slice 6 — Refund and remake handling implemented and verified on dev 2026-12-28 (migration `0005_refunds_remakes` applied on dev; awaiting owner review/approval; not committed/pushed).
-- [ ] Owner review/approve Slice 6, then commit/push.
+- [x] Slice 6 — Refund and remake handling implemented, verified on dev, approved, committed/pushed 2026-12-28 (`911438e`; migration `0005_refunds_remakes` applied on dev).
 
 ## 6. Recommended next task
 
-1. Review/approve Slice 6 (refund/remake implementation, UI, tests). After approval and commit, start **Slice 7 — Ingredient inventory, stock movements, low stock, stock log** (`docs/implementation-plan.md` §5 Slice 7).
+1. Start **Slice 7 — Ingredient inventory, stock movements, low stock, stock log** (`docs/implementation-plan.md` §5 Slice 7; data-model/roles-permissions/ux specs as needed).
 
 ## 7. Session handoff
 
 ### Start here next session
 
-Read `AGENTS.md`, `docs/PLAN.md`, this file, and `docs/TODO.md`. Verify the working tree/commit state first — Slice 5 was committed/pushed 2026-12-27 as `51501b2` (validation hardening `39de4b2`, Slice 4 `6c6493f`). Slice 6 changes are uncommitted in the working tree (2026-12-28) and need owner review/approval before commit/push; migration `0005_refunds_remakes` was already applied to the **dev** DB only. After approval, open `docs/implementation-plan.md` §5 Slice 7 (inventory) and its specs.
+Read `AGENTS.md`, `docs/PLAN.md`, this file, and `docs/TODO.md`. Verify the working tree/commit state first — Slice 6 was committed/pushed 2026-12-28 as `911438e` (Slice 5 `51501b2`, validation hardening `39de4b2`, Slice 4 `6c6493f`). Migration `0005_refunds_remakes` was already applied to the **dev** DB only. Next: open `docs/implementation-plan.md` §5 Slice 7 (inventory) and its specs.
 
 ### Important context to preserve
 
@@ -317,4 +317,4 @@ Read `AGENTS.md`, `docs/PLAN.md`, this file, and `docs/TODO.md`. Verify the work
 
 ### Current verification status
 
-Slices 1–5 and ADR-009 validation hardening are committed/pushed (`29d56ff`, `30928e0`, `b02707e`, `6c6493f`, `39de4b2`, `51501b2`). Slice 6 is implemented and verified on dev per §0 (Dev migration `0005_refunds_remakes` applied; typecheck, lint, build pass; targeted unit/integration tests pass; 7 Playwright order E2E tests passed against production build on port 3100) — **uncommitted, awaiting owner approval**. Slice 7+, and production setup remain not started.
+Slices 1–6 and ADR-009 validation hardening are committed/pushed (`29d56ff`, `30928e0`, `b02707e`, `6c6493f`, `39de4b2`, `51501b2`, `911438e`). Slice 6 is implemented and verified on dev per §0 (dev migration `0005_refunds_remakes` applied; typecheck, lint, build pass; targeted unit/integration tests pass; 7 Playwright order E2E tests passed against production build on port 3100). Slice 7+, and production setup remain not started.
