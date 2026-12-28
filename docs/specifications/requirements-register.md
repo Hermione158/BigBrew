@@ -1,7 +1,7 @@
 # BigBrew — Requirements Register
 
-- **Status:** Baseline v1 — owner-confirmed 2026-12-22; Gate 2 updates approved 2026-12-23; Gate 4 outputs reviewed and decisions approved 2026-12-24; price confirmation and optional Senior/PWD ID capture 2026-12-25; Senior/PWD ID number format and customer first-name validation confirmed 2026-12-27; a few operational details still open
-- **Last updated:** 2026-12-27
+- **Status:** Baseline v1 — owner-confirmed 2026-12-22; Gate 2 updates approved 2026-12-23; Gate 4 outputs reviewed and decisions approved 2026-12-24; price confirmation and optional Senior/PWD ID capture 2026-12-25; Senior/PWD ID number format and customer first-name validation confirmed 2026-12-27; orders history (BB-FR-010) paid-only scope and filters confirmed 2026-12-28; a few operational details still open
+- **Last updated:** 2026-12-28
 
 Statuses: `Approved`, `Under Review`, `Proposed`, `Deferred`, `Out of scope`. Use these IDs consistently in specifications, acceptance criteria, tests, and ADRs.
 
@@ -18,7 +18,7 @@ Statuses: `Approved`, `Under Review`, `Proposed`, `Deferred`, `Out of scope`. Us
 | BB-FR-007 | Ingredient-level inventory with owner-defined ingredients and units | Approved | Given an ingredient, when stock is received, then the stock quantity and a Stock In movement are recorded. |
 | BB-FR-008 | Recipe-based automatic stock deduction | Deferred | Not in v1. Requires measured recipes; manual movements only. |
 | BB-FR-009 | Stock movements, low-stock thresholds, and stock log | Approved | Given a movement, then type, quantity, reason, user, and timestamp are recorded; low stock is flagged against the threshold. |
-| BB-FR-010 | Sales history and transaction lookup | Approved | Given a date range, then the cashier/manager can find paid orders and their items. |
+| BB-FR-010 | Sales history and transaction lookup | Approved | Given a date range (default Today in Asia/Manila) and optional customer first name, the cashier/manager can find paid orders only (unpaid/cancelled excluded), newest first, with items, payable/refunded state, and an `Open order` link; Barista is denied. |
 | BB-FR-011 | Reports: sales summary, top 5, peak times, top by category, low/out of stock, stock log | Approved | Given a period filter, then the report shows values consistent with the recorded orders and stock movements. |
 | BB-FR-012 | User accounts and role-based permissions: Owner, Manager, Cashier, Barista | Approved | Given a barista account, when accessing sales reports, then the server denies the request. |
 | BB-FR-013 | Customer-facing online ordering | Out of scope | Not in v1. |

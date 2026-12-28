@@ -10,6 +10,9 @@ const ROLE_LABEL = {
   barista: 'Barista',
 } as const;
 
+const navLinkClass =
+  'flex min-h-12 min-w-0 flex-1 items-center justify-center px-1 text-center text-xs font-medium sm:text-sm';
+
 export default async function AppLayout({ children }: { children: React.ReactNode }) {
   const actor = await requireActor();
   const isOwner = can(actor.role, 'manage_users');
@@ -42,29 +45,31 @@ export default async function AppLayout({ children }: { children: React.ReactNod
         aria-label="Main navigation"
         className="sticky bottom-0 flex border-t border-stone-200 bg-white"
       >
-        <Link href="/home" className="flex min-h-12 flex-1 items-center justify-center text-sm font-medium">
+        <Link href="/home" className={navLinkClass}>
           Home
         </Link>
         {canTakeOrder ? (
-          <Link
-            href="/orders/new"
-            className="flex min-h-12 flex-1 items-center justify-center text-sm font-medium"
-          >
+          <Link href="/orders" className={navLinkClass}>
+            Orders
+          </Link>
+        ) : null}
+        {canTakeOrder ? (
+          <Link href="/orders/new" className={navLinkClass}>
             New order
           </Link>
         ) : null}
         {canViewQueue ? (
-          <Link href="/queue" className="flex min-h-12 flex-1 items-center justify-center text-sm font-medium">
+          <Link href="/queue" className={navLinkClass}>
             Queue
           </Link>
         ) : null}
         {canManageMenu ? (
-          <Link href="/menu" className="flex min-h-12 flex-1 items-center justify-center text-sm font-medium">
+          <Link href="/menu" className={navLinkClass}>
             Menu
           </Link>
         ) : null}
         {isOwner ? (
-          <Link href="/users" className="flex min-h-12 flex-1 items-center justify-center text-sm font-medium">
+          <Link href="/users" className={navLinkClass}>
             Users
           </Link>
         ) : null}

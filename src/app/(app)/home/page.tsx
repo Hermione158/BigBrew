@@ -5,15 +5,15 @@ import { can } from '@/lib/permissions';
 const ROLE_HOME = {
   owner: {
     heading: 'Owner home',
-    body: 'Take orders, manage the menu, manage staff accounts, and check the drink queue here. Stock and Reports will live here in later slices.',
+    body: 'Take orders, find past orders, manage the menu, manage staff accounts, and check the drink queue here. Stock and Reports will live here in later slices.',
   },
   manager: {
     heading: 'Manager home',
-    body: 'Take orders, manage the menu and prices, and check the drink queue here. Stock and Reports will live here in later slices.',
+    body: 'Take orders, find past orders, manage the menu and prices, and check the drink queue here. Stock and Reports will live here in later slices.',
   },
   cashier: {
     heading: 'Cashier home',
-    body: 'Create new orders and check the drink queue here. Refunds and remakes will live here in later slices.',
+    body: 'Create new orders, find past paid orders, and check the drink queue here.',
   },
   barista: {
     heading: 'Barista home',
@@ -49,6 +49,14 @@ export default async function HomePage({
             className="inline-flex min-h-11 items-center rounded-lg border border-stone-300 px-4 font-medium"
           >
             Queue
+          </Link>
+        ) : null}
+        {canTakeOrder ? (
+          <Link
+            href="/orders"
+            className="inline-flex min-h-11 items-center rounded-lg border border-stone-300 px-4 font-medium"
+          >
+            Orders
           </Link>
         ) : null}
         {canTakeOrder ? (

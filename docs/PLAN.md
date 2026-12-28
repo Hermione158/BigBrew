@@ -1,9 +1,9 @@
 # BigBrew POS and Inventory — Project Plan
 
 - **Project name:** BigBrew POS and Inventory System
-- **Document status:** Baseline v1 — owner-confirmed 2026-12-22; Gate 2–3 decisions approved 2026-12-23; BB-DEC-019 (Supabase Auth + Drizzle ORM) approved 2026-12-24; Gate 4 outputs reviewed and decisions approved 2026-12-24; Gate 5 plan recorded 2026-12-25; price baseline confirmed and optional Senior/PWD ID capture approved 2026-12-25; Senior/PWD ID number format and customer first-name validation confirmed 2026-12-27 (ADR-009)
-- **Last updated:** 2026-12-27
-- **Project phase:** Gates 0–5 complete; Gate 6 in progress (Slice 1 committed/pushed; Slice 2 committed/pushed; Slice 3 committed/pushed; Slice 4 approved, committed and pushed 2026-12-27 as `6c6493f`; ADR-009 validation hardening committed/pushed 2026-12-27 as `39de4b2`; Slice 5 approved, committed and pushed 2026-12-27 as `51501b2`; Slice 6 next)
+- **Document status:** Baseline v1 — owner-confirmed 2026-12-22; Gate 2–3 decisions approved 2026-12-23; BB-DEC-019 (Supabase Auth + Drizzle ORM) approved 2026-12-24; Gate 4 outputs reviewed and decisions approved 2026-12-24; Gate 5 plan recorded 2026-12-25; price baseline confirmed and optional Senior/PWD ID capture approved 2026-12-25; Senior/PWD ID number format and customer first-name validation confirmed 2026-12-27 (ADR-009); orders history (BB-FR-010) paid-only scope and filters approved 2026-12-28
+- **Last updated:** 2026-12-28
+- **Project phase:** Gates 0–5 complete; Gate 6 in progress (Slice 1 committed/pushed; Slice 2 committed/pushed; Slice 3 committed/pushed; Slice 4 approved, committed and pushed 2026-12-27 as `6c6493f`; ADR-009 validation hardening committed/pushed 2026-12-27 as `39de4b2`; Slice 5 approved, committed and pushed 2026-12-27 as `51501b2`; Slice 6 approved, committed and pushed 2026-12-28 as `911438e`; Orders history page (BB-FR-010) implemented, verified on dev, approved, committed and pushed 2026-12-28; Slice 7 next)
 - **Project type:** Self-project for capstone preparation (no fixed deadline)
 
 > This plan records what the owner confirmed during discovery on 2026-12-22. Items marked **Open** must not be treated as decided. Do not implement a business rule until its source and owner approval are recorded.
@@ -32,6 +32,7 @@ Current real-world setup:
 - Fulfillment status flow: Placed → Paid → Preparing → Ready → Claimed; Cancelled (before payment). Money/refund state is derived separately: Unpaid, Paid, Partially Refunded, Refunded.
 - Barista queue on the barista's own phone (Preparing / Ready, plus Pending remake tasks).
 - Refund and remake handling: per drink; remake is the default remedy; cash refund is exceptional and needs Manager/Owner approval; refunds after Claimed are allowed with Manager/Owner approval.
+- Orders history lookup (BB-FR-010): `/orders` shows paid orders only (unpaid/cancelled excluded), default Today in Asia/Manila, inclusive date range (`From`/`To`) + optional customer first-name search, newest first, `Open order` link; no pagination in v1.
 - Ingredient inventory: owner-defined ingredients, units (pack/bottle/piece), manual stock movements, low-stock thresholds, stock log.
 - Reports: sales summary, top 5 items, peak times, top by category, low/out-of-stock, stock log; CSV export and print/PDF.
 - Audit trail for discounts, refunds, stock adjustments, and payment marking.
@@ -82,6 +83,7 @@ Current real-world setup:
 | Test tooling | Vitest + Playwright approved; integration tests on the dev Supabase project (unique run IDs + cleanup); Playwright MCP for interactive checks | Gate 4 review 2026-12-24; `test-strategy.md` |
 | Price baseline & Senior/PWD ID | Owner-provided prices are the confirmed current baseline (HotBrew names follow the printed board as instructed); optional Senior/PWD ID type/number stored only on `discounts`, never in audit logs, reports, CSV, or logs | Owner confirmation 2026-12-25; `menu-and-ordering.md`, `data-model.md`, `security.md`, `payments-discounts-refunds.md`, ADR-004 amendment |
 | Order input validation | Senior/PWD ID number (same format for Senior and PWD): optional; blank allowed; if entered, exactly 19 characters `RR-PPMM-BBB-NNNNNNN` (2 digits, `-`, 4 digits, `-`, 3 digits, `-`, 7 digits = 16 digits + 3 hyphens); invalid rejected clearly, never silently dropped or auto-stripped; DB check constraint. Customer first name: required, trimmed non-empty, max 100 chars, at least 2 letters, no digits, Unicode letters/spaces/period/hyphen/apostrophe only; invalid rejected clearly; DB check constraint | Owner confirmation 2026-12-27; ADR-009; `data-model.md`, `menu-and-ordering.md`, `payments-discounts-refunds.md`, `ux-flows.md`, `security.md`, `test-strategy.md` |
+| Orders history (BB-FR-010) | Paid orders only (unpaid/cancelled excluded); default Today in Asia/Manila (UTC+8); inclusive `From`/`To` date range + optional customer first-name search; newest first; `Open order` link; Owner/Manager/Cashier only (`take_order`), Barista denied; no pagination in v1; no Senior/PWD ID or payment details in the list | Owner approval 2026-12-28; `menu-and-ordering.md`, `ux-flows.md`, `test-strategy.md`; implemented per `docs/PROGRESS.md` |
 
 ## 4. Users and access control
 
@@ -260,13 +262,13 @@ Resolved 2026-12-26: "Red Velvet" is the correct spelling; Crush Oreo is still c
 | Gate 3 — Architecture and technology decisions | ✅ Complete — ADR-006 accepted 2026-12-23 |
 | Gate 4 — Data, security, and experience design | ✅ Complete — owner review 2026-12-24; decisions approved |
 | Gate 5 — Implementation planning | ✅ Complete — 9 slices + Slice 1 scope approved 2026-12-24; recorded in `docs/implementation-plan.md` 2026-12-25 |
-| Gate 6 — Implementation | 🔄 In progress — Slice 1 committed/pushed 2026-12-26; Slice 2 approved, committed/pushed 2026-12-26; Slice 3 (order creation and pricing) implemented, verified on dev, and committed/pushed 2026-12-26 (`b02707e`); Slice 4 (Senior/PWD discount and manual payment recording) implemented, verified on dev 2026-12-26, approved, committed/pushed 2026-12-27 (`6c6493f`); ADR-009 order input validation hardening committed/pushed 2026-12-27 (`39de4b2`; migration `0004_validation_hardening` applied to dev); Slice 5 (Barista queue and fulfillment statuses) implemented, verified on dev, approved, committed/pushed 2026-12-27 (`51501b2`); Slice 6 next |
+| Gate 6 — Implementation | 🔄 In progress — Slice 1 committed/pushed 2026-12-26; Slice 2 approved, committed/pushed 2026-12-26; Slice 3 (order creation and pricing) implemented, verified on dev, and committed/pushed 2026-12-26 (`b02707e`); Slice 4 (Senior/PWD discount and manual payment recording) implemented, verified on dev 2026-12-26, approved, committed/pushed 2026-12-27 (`6c6493f`); ADR-009 order input validation hardening committed/pushed 2026-12-27 (`39de4b2`; migration `0004_validation_hardening` applied to dev); Slice 5 (Barista queue and fulfillment statuses) implemented, verified on dev, approved, committed/pushed 2026-12-27 (`51501b2`); Slice 6 (refund and remake handling) implemented, verified on dev, approved, committed/pushed 2026-12-28 (`911438e`); Orders history page (BB-FR-010) implemented, verified on dev, approved, committed and pushed 2026-12-28; Slice 7 next |
 | Gate 7 — Verification | ⬜ Not started |
 | Gate 8 — Deployment and operation | ⬜ Not started |
 
 ## 10. Approval rules
 
-- Development setup is complete (own Git repo, dev Supabase project, `.env.local`); Slice 1 is implemented and verified on dev (2026-12-26). The production Supabase project and backup restore procedure remain deferred until before go-live (Gate 8).
+- Development setup is complete (own Git repo, dev Supabase project, `.env.local`); Slices 1–6, ADR-009 validation hardening, and the Orders history page (BB-FR-010) are implemented and verified on dev (2026-12-28). The production Supabase project and backup restore procedure remain deferred until before go-live (Gate 8).
 - Follow the stack and hosting decision in ADR-006; do not assume a different stack, payment gateway, roles, or inventory rules.
 - Do not run production migrations, process real payments, reset business data, or deploy publicly without explicit approval and a recovery plan.
 - Update this plan when the owner approves a meaningful scope or design change. Record significant decisions as ADRs.

@@ -1,4 +1,4 @@
-import { asc, eq, inArray, sql } from 'drizzle-orm';
+import { and, asc, desc, eq, gte, ilike, inArray, lt, sql } from 'drizzle-orm';
 import { alias } from 'drizzle-orm/pg-core';
 import { getDb } from '@/db/client';
 import {
@@ -24,6 +24,8 @@ import {
   type OrderDetail,
   type OrderDetailItemAddOn,
   type OrderDetailRefund,
+  type OrderHistoryEntry,
+  type OrderHistoryItem,
   type OrderStatus,
   type PaymentMethod,
   type QueueOrder,
@@ -389,6 +391,86 @@ export async function getQueueOrders(): Promise<QueueOrder[]> {
         statusRank.get(a.fulfillmentStatus)! - statusRank.get(b.fulfillmentStatus)! ||
         a.createdAt.getTime() - b.createdAt.getTime(),
     );
+}
+
+// Callers must require take_order. Paid orders only (unpaid and cancelled are excluded); never loads Senior/PWD ID data.
+export async function getOrdersForHistory(query: {
+  startUtc: Date;
+  endExclusiveUtc: Date;
+  firstName?: string;
+}): Promise<OrderHistoryEntry[]> {
+  const db = getDb();
+  const conditions = [
+    gte(orders.createdAt, query.startUtc),
+    lt(orders.createdAt, query.endExclusiveUtc),
+  ];
+  const firstName = query.firstName?.trim();
+  if (firstName) {
+    const escaped = firstName.replace(/[\\%_]/g, '\\$&');
+    conditions.push(ilike(orders.customerFirstName, `%${escaped}%`));
+  }
+
+  const orderRows = await db
+    .select({
+      id: orders.id,
+      customerFirstName: orders.customerFirstName,
+      fulfillmentStatus: orders.fulfillmentStatus,
+      createdAt: orders.createdAt,
+      payableCentavos: orders.payableCentavos,
+    })
+    .from(orders)
+    .innerJoin(payments, eq(payments.orderId, orders.id))
+    .where(and(...conditions))
+    .orderBy(desc(orders.createdAt), desc(orders.id));
+  if (orderRows.length === 0) return [];
+
+  const orderIds = orderRows.map((row) => row.id);
+  const refundTotals = await db
+    .select({
+      orderId: refunds.orderId,
+      refundedCentavos: sql<number>`coalesce(sum(${refunds.amountCentavos}), 0)::int`,
+    })
+    .from(refunds)
+    .where(inArray(refunds.orderId, orderIds))
+    .groupBy(refunds.orderId);
+  const refundedByOrder = new Map(
+    refundTotals.map((row) => [row.orderId, row.refundedCentavos]),
+  );
+
+  const itemRows = await db
+    .select({
+      orderId: orderItems.orderId,
+      productName: products.name,
+      quantity: orderItems.quantity,
+    })
+    .from(orderItems)
+    .innerJoin(products, eq(orderItems.productId, products.id))
+    .where(inArray(orderItems.orderId, orderIds))
+    .orderBy(asc(orderItems.createdAt), asc(orderItems.id));
+  const itemsByOrder = new Map<string, OrderHistoryItem[]>();
+  for (const row of itemRows) {
+    const list = itemsByOrder.get(row.orderId) ?? [];
+    list.push({ productName: row.productName, quantity: row.quantity });
+    itemsByOrder.set(row.orderId, list);
+  }
+
+  return orderRows.map((row) => {
+    const refundedCentavos = refundedByOrder.get(row.id) ?? 0;
+    return {
+      id: row.id,
+      customerFirstName: row.customerFirstName,
+      fulfillmentStatus: row.fulfillmentStatus as OrderStatus,
+      createdAt: row.createdAt,
+      payableCentavos: row.payableCentavos,
+      refundedCentavos,
+      moneyState: deriveMoneyState({
+        hasPayment: true,
+        refundedCentavos,
+        payableCentavos: row.payableCentavos,
+      }),
+      items: itemsByOrder.get(row.id) ?? [],
+    };
+  });
 }
 
 // Callers must require view_queue. Pending remakes show even when the original order is already Claimed.

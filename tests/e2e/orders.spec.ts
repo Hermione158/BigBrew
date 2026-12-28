@@ -20,6 +20,7 @@ import {
   remakes,
   users,
 } from '../../src/db/schema';
+import { todayInManila } from '../../src/lib/ordering/order-history';
 import { createAdminClient } from '../../src/lib/supabase/admin';
 
 try {
@@ -331,8 +332,13 @@ test.describe('order creation and cancellation', () => {
     await page.getByRole('button', { name: 'Sign in' }).click();
     await expect(page).toHaveURL(/\/home$/);
     await expect(page.getByRole('link', { name: 'New order' })).toHaveCount(0);
+    await expect(page.getByRole('link', { name: 'Orders', exact: true })).toHaveCount(0);
 
     await page.goto('/orders/new');
+    await expect(page).toHaveURL(/\/home\?denied=1$/);
+    await expect(page.getByText('You do not have permission to do that.')).toBeVisible();
+
+    await page.goto('/orders');
     await expect(page).toHaveURL(/\/home\?denied=1$/);
     await expect(page.getByText('You do not have permission to do that.')).toBeVisible();
 
@@ -751,5 +757,99 @@ test.describe('order creation and cancellation', () => {
     // Fully refunded order leaves the barista queue.
     await page.goto('/queue');
     await expect(page.getByText('Refund Guest')).toHaveCount(0);
+  });
+
+  test('Cashier finds a previous paid order in Orders history; Manager refunds it there', async ({ page }) => {
+    const historyGuest = `History ${letterRunId}`;
+    const unpaidGuest = `Unpaid ${letterRunId}`;
+    await signInCashier(page);
+
+    // Pay for one customer, then move on to the next customer.
+    const paidOrderId = await createDiscountOrder(page, historyGuest);
+    await page.getByRole('button', { name: 'Cash ₱71.00', exact: true }).click();
+    await page.getByRole('button', { name: 'Confirm payment' }).click();
+    await expect(page.getByText('Paid · manually marked as paid by E2E Order Cashier')).toBeVisible();
+
+    // An unpaid order must not appear in the paid-only history.
+    const unpaidOrderId = await createDiscountOrder(page, unpaidGuest);
+    await expect(page.getByText('Placed · Unpaid')).toBeVisible();
+
+    await page.getByRole('link', { name: 'New order' }).first().click();
+    await expect(page).toHaveURL(/\/orders\/new$/);
+    await page.getByRole('link', { name: 'Orders', exact: true }).first().click();
+    await expect(page).toHaveURL(/\/orders$/);
+    await expect(page.getByRole('heading', { name: 'Orders' })).toBeVisible();
+    await expect(page.getByLabel('From', { exact: true })).toHaveValue(todayInManila());
+    await expect(page.getByLabel('To', { exact: true })).toHaveValue(todayInManila());
+
+    const historyCard = (name: string) =>
+      page.locator('article', { has: page.getByRole('heading', { name, exact: true }) });
+
+    await page.getByLabel('Customer first name').fill(historyGuest);
+    await page.getByRole('button', { name: 'Apply' }).click();
+    await expect(page).toHaveURL(/\/orders\?/);
+    await expect(historyCard(historyGuest)).toBeVisible();
+    await expect(historyCard(historyGuest)).toContainText('Paid');
+    await expect(historyCard(historyGuest)).not.toContainText('Refunded');
+    await expect(historyCard(historyGuest)).toContainText('Payable ₱71.00');
+    await expect(historyCard(historyGuest)).toContainText(`1× ${discountFlavorName}`);
+    await expect(historyCard(unpaidGuest)).toHaveCount(0);
+
+    await page.getByLabel('Customer first name').fill(unpaidGuest);
+    await page.getByRole('button', { name: 'Apply' }).click();
+    await expect(page.getByText('No paid orders found for this date range.')).toBeVisible();
+    await expect(historyCard(unpaidGuest)).toHaveCount(0);
+
+    await page.getByLabel('Customer first name').fill(historyGuest);
+    await page.getByLabel('From', { exact: true }).fill('2020-01-01');
+    await page.getByLabel('To', { exact: true }).fill('2020-01-01');
+    await page.getByRole('button', { name: 'Apply' }).click();
+    await expect(page.getByText('No paid orders found for this date range.')).toBeVisible();
+
+    await page.getByLabel('From', { exact: true }).fill('2020-01-02');
+    await page.getByLabel('To', { exact: true }).fill('2020-01-01');
+    await page.getByRole('button', { name: 'Apply' }).click();
+    await expect(page.getByText('"To" date must be on or after "From" date.')).toBeVisible();
+
+    // Clearing both dates returns to Today.
+    await page.getByLabel('From', { exact: true }).fill('');
+    await page.getByLabel('To', { exact: true }).fill('');
+    await page.getByRole('button', { name: 'Apply' }).click();
+    await expect(historyCard(historyGuest)).toBeVisible();
+    await signOut(page);
+
+    await signInManager(page);
+    await page.getByRole('link', { name: 'Orders', exact: true }).first().click();
+    await expect(page).toHaveURL(/\/orders$/);
+    await page.getByLabel('Customer first name').fill(historyGuest);
+    await page.getByRole('button', { name: 'Apply' }).click();
+    await historyCard(historyGuest).getByRole('link', { name: 'Open order' }).click();
+    await expect(page).toHaveURL(new RegExp(`/orders/${paidOrderId}$`));
+    await expect(page.getByRole('heading', { name: historyGuest })).toBeVisible();
+
+    await page.getByRole('button', { name: 'Refund / remake' }).click();
+    await page.getByLabel('Cash refund (Exceptional)').check();
+    await page.getByLabel('Reason').fill('Refund from history');
+    await page.getByRole('button', { name: 'Continue' }).click();
+    await page.getByRole('button', { name: 'Confirm refund' }).click();
+    await expect(page.getByText('Paid · Refunded')).toBeVisible();
+
+    // Refunded paid order stays in history with derived status and refunded amount.
+    await page.getByRole('link', { name: 'Orders', exact: true }).first().click();
+    await expect(page).toHaveURL(/\/orders$/);
+    await page.getByLabel('Customer first name').fill(historyGuest);
+    await page.getByRole('button', { name: 'Apply' }).click();
+    await expect(historyCard(historyGuest)).toContainText('Paid · Refunded');
+    await expect(historyCard(historyGuest)).toContainText('Payable ₱71.00 · Refunded ₱71.00');
+
+    const { client, db } = createDb(process.env.DATABASE_URL!);
+    try {
+      const [refund] = await db.select().from(refunds).where(eq(refunds.orderId, paidOrderId));
+      expect(refund).toMatchObject({ amountCentavos: 7100, method: 'cash', approvedBy: managerId });
+      const [unpaidOrder] = await db.select().from(orders).where(eq(orders.id, unpaidOrderId));
+      expect(unpaidOrder.fulfillmentStatus).toBe('placed');
+    } finally {
+      await client.end({ timeout: 2 });
+    }
   });
 });

@@ -32,8 +32,10 @@ import {
   users,
 } from '@/db/schema';
 import { seedMenu } from '@/db/seed-menu';
+import { resolveOrderHistoryFilter } from '@/lib/ordering/order-history';
 import {
   getOrderDetail,
+  getOrdersForHistory,
   getPendingRemakes,
   getQueueOrders,
 } from '@/lib/ordering/orders';
@@ -1735,5 +1737,102 @@ describe.skipIf(!hasEnv)('order creation and pricing on the development Supabase
     expect(JSON.stringify(remakeAudits.map((audit) => [audit.beforeData, audit.afterData]))).not.toMatch(
       /centavos|payable|id_number/i,
     );
+  });
+
+  it('BB-FR-010: Orders history lists paid orders only with Manila day filtering and first-name search, without ID data', async () => {
+    asActor(cashierId);
+    const historyRun = runId.replace(/[0-9]/g, (digit) => 'abcdefghij'[Number(digit)]);
+    const guestName = `History ${historyRun}`;
+    const paid = await createOrder(
+      orderPayload({ customerFirstName: guestName, items: [await tempItem({ quantity: 2 })] }),
+    );
+    const unpaid = await createOrder(
+      orderPayload({ customerFirstName: guestName, items: [await tempItem()] }),
+    );
+    const cancelled = await createOrder(
+      orderPayload({ customerFirstName: guestName, items: [await tempItem()] }),
+    );
+    expect(paid.orderId).toBeTruthy();
+    expect(unpaid.orderId).toBeTruthy();
+    expect(cancelled.orderId).toBeTruthy();
+
+    expect(
+      (
+        await applyDiscount({
+          orderId: paid.orderId!,
+          idType: 'senior',
+          idNumber: '12-3456-789-0123456',
+        })
+      ).success,
+    ).toBe('Senior/PWD discount applied.');
+    expect((await markOrderPaid({ orderId: paid.orderId!, method: 'gcash' })).success).toBeTruthy();
+    expect((await cancelOrder({}, form({ orderId: cancelled.orderId! }))).success).toBe(
+      'Order cancelled.',
+    );
+
+    // First instant of Manila day 2026-01-15 is 16:00 UTC on Jan 14.
+    const manilaMidnight = new Date('2026-01-14T16:00:00.000Z');
+    await db
+      .update(orders)
+      .set({ createdAt: manilaMidnight })
+      .where(inArray(orders.id, [paid.orderId!, cancelled.orderId!]));
+
+    const queryHistory = (from: string, to: string, firstName?: string) => {
+      const filter = resolveOrderHistoryFilter({ from, to, firstName });
+      if (!filter.range) throw new Error(filter.error ?? 'Invalid range');
+      return getOrdersForHistory({ ...filter.range, firstName: filter.firstName });
+    };
+
+    expect(await queryHistory('2026-01-14', '2026-01-14', guestName)).toEqual([]);
+    const entries = await queryHistory('2026-01-15', '2026-01-15', guestName);
+    expect(entries).toHaveLength(1);
+    expect(entries[0]).toMatchObject({
+      id: paid.orderId!,
+      customerFirstName: guestName,
+      fulfillmentStatus: 'paid',
+      payableCentavos: 4800,
+      refundedCentavos: 0,
+      moneyState: 'paid',
+      items: [{ productName: `Test Order Flavor ${runId}`, quantity: 2 }],
+    });
+    const serialized = JSON.stringify(entries[0]);
+    expect(serialized).not.toContain('12-3456-789-0123456');
+    expect(serialized).not.toMatch(/idNumber|id_number|idType/);
+
+    // Case-insensitive partial name search; LIKE wildcards are literal; unpaid/cancelled are excluded.
+    expect(
+      (await queryHistory('2026-01-15', '2026-01-15', guestName.toUpperCase())).map(
+        (entry) => entry.id,
+      ),
+    ).toEqual([paid.orderId]);
+    expect(await queryHistory('2026-01-15', '2026-01-15', `${guestName}%`)).toEqual([]);
+    expect(await queryHistory('2026-01-15', '2026-01-15', 'Different Guest')).toEqual([]);
+    const todayFilter = resolveOrderHistoryFilter({ firstName: guestName }, new Date());
+    expect(todayFilter.range).not.toBeNull();
+    expect(await getOrdersForHistory({ ...todayFilter.range!, firstName: guestName })).toEqual([]);
+
+    // Fully refunded orders stay in history with derived money state; fulfillment status is unchanged.
+    const itemId = (await getOrderDetail(paid.orderId!))!.items[0].id;
+    asActor(managerId);
+    expect(
+      (
+        await approveRefund({
+          idempotencyKey: randomUUID(),
+          orderId: paid.orderId!,
+          orderItemId: itemId,
+          quantity: 2,
+          reason: 'History full refund',
+        })
+      ).success,
+    ).toBe('Full refund recorded. Cash refunded.');
+    asActor(cashierId);
+    const refundedEntries = await queryHistory('2026-01-15', '2026-01-15', guestName);
+    expect(refundedEntries).toHaveLength(1);
+    expect(refundedEntries[0]).toMatchObject({
+      id: paid.orderId!,
+      fulfillmentStatus: 'paid',
+      moneyState: 'refunded',
+      refundedCentavos: 4800,
+    });
   });
 });

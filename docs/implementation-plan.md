@@ -1,8 +1,8 @@
 # BigBrew — Implementation Plan (Gate 5)
 
-- **Status:** Approved in conversation 2026-12-24; recorded 2026-12-25; order input validation rules confirmed 2026-12-27 (ADR-009)
-- **Version:** 1.2
-- **Last updated:** 2026-12-27
+- **Status:** Approved in conversation 2026-12-24; recorded 2026-12-25; order input validation rules confirmed 2026-12-27 (ADR-009); Orders history page (BB-FR-010) approved addition 2026-12-28
+- **Version:** 1.3
+- **Last updated:** 2026-12-28
 - **Owner:** Project owner
 - **Related:** `docs/PLAN.md`, `docs/PROGRESS.md`, `docs/TODO.md`, `docs/decisions/ADR-006`, `docs/decisions/ADR-007`, `docs/decisions/ADR-009`, `docs/specifications/*`
 - **Applies to:** v1 only (staff-only, one branch, Next.js + TypeScript + Tailwind, Supabase Free PostgreSQL + Auth, Drizzle ORM, Vercel Hobby)
@@ -245,6 +245,27 @@ Notes:
 **Security checks:** role checks on record/approve/done; state checks (payment required, idempotency, caps); row locks (`FOR UPDATE`) and DB checks; audit in same transaction; no secrets; Senior/PWD ID number never copied into refund/remake/audit rows; RLS lockdown.
 
 **Tests:** unit — refund allocation math (partial, completing, remainder, multi-drink) and remake cap validation; integration — row-lock concurrency, caps, GCash→cash method, claimed-order refund, duplicates, audit, permission denials, queue exclusion; E2E — record remake → barista marks Done; Manager partial refund then full refund.
+
+---
+
+### Orders history page (BB-FR-010) — approved addition 2026-12-28
+
+**User outcome:** Owner/Manager/Cashier open `/orders` and see paid orders for Today (Asia/Manila) by default, or filter by inclusive `From`/`To` dates and optional customer first name (newest first). They can open an order to record a remake or approve a refund; unpaid and cancelled orders never appear.
+
+**Scope:**
+
+- Page `/orders` requires `take_order` (Barista denied); GET filter form (`From`, `To`, `Customer first name`, `Apply`); cards show customer first name, Manila date/time, combined status (`Paid`, `Paid · Partially Refunded`, `Claimed · Refunded`, …), payable/refunded amount, item summary, and `Open order` link; empty state and clear invalid/inverted-date errors.
+- Read model joins payments (paid orders only), filters `[startUtc, endExclusiveUtc)` with UTC+8 day boundaries, escapes `%`/`_`/`\` in case-insensitive first-name search, computes derived money state/refunded total; never loads Senior/PWD ID or payment details.
+- `Orders` nav/Home links for `take_order` roles; no DB migration, no new dependency; no pagination in v1.
+
+**Affected tables:** reads `orders`, `order_items`, `payments`, `refunds`.
+
+**Acceptance criteria:**
+
+- **IP6.1-01:** Paid orders appear with items/status/payable; unpaid and cancelled orders are excluded; refunded orders stay with derived money state; no ID fields returned.
+- **IP6.1-02:** Default Today (Asia/Manila), inclusive range boundaries, invalid/impossible and `To < From` errors; first-name search is case-insensitive/partial/escaped; Barista denied by server.
+
+**Tests:** unit — Manila date/range helpers; integration — paid-only, boundary, search, refunded state, no ID data; E2E — Cashier finds paid order, unpaid excluded, Manager opens and refunds from history.
 
 ---
 

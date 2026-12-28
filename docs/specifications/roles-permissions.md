@@ -1,10 +1,10 @@
 # Roles and Permissions Specification
 
-- **Status:** Draft — content owner-confirmed 2026-12-22; Gate 2 updates owner-confirmed 2026-12-23; Gate 4 decisions owner-approved 2026-12-24; optional Senior/PWD ID capture approved 2026-12-25; document review pending
-- **Version:** 0.5
-- **Last updated:** 2026-12-25
+- **Status:** Draft — content owner-confirmed 2026-12-22; Gate 2 updates owner-confirmed 2026-12-23; Gate 4 decisions owner-approved 2026-12-24; optional Senior/PWD ID capture approved 2026-12-25; orders history permission confirmed 2026-12-28; document review pending
+- **Version:** 0.6
+- **Last updated:** 2026-12-28
 - **Owner/reviewer:** Project owner
-- **Related requirements:** BB-FR-012, BB-FR-019; BB-NFR-001, BB-NFR-010
+- **Related requirements:** BB-FR-010, BB-FR-012, BB-FR-019; BB-NFR-001, BB-NFR-010
 - **Related ADRs:** ADR-001, ADR-007
 
 ## 1. Purpose
@@ -37,6 +37,7 @@ Define who can do what, enforce it on the server, and keep an audit trail of sen
 | Mark remake Done | ✅ | ❌ | ❌ | ✅ |
 | Stock in / adjust / count | ✅ | ✅ | ❌ | ❌ |
 | View order queue | ✅ | ✅ | ✅ | ✅ |
+| View paid orders history (`/orders`, BB-FR-010) | ✅ | ✅ | ✅ | ❌ |
 | Mark Preparing/Ready | ✅ | ❌ | ❌ | ✅ |
 | Mark Claimed | ✅ | ✅ | ✅ | ❌ |
 | Manage users | ✅ | ❌ | ❌ | ❌ |
@@ -81,6 +82,7 @@ Define who can do what, enforce it on the server, and keep an audit trail of sen
 | BR-AUTH-013 | Passwords are at least 8 characters; no forced periodic rotation | Owner | Approved 2026-12-24 |
 | BR-AUTH-014 | Sessions expire after 8 hours idle; staff sign out at the end of their shift | Owner | Approved 2026-12-24 |
 | BR-AUTH-015 | Owner creates accounts with a temporary password; the staff member must set a new password on first sign-in | Owner | Approved 2026-12-24 |
+| BR-AUTH-016 | Paid orders history (`/orders`) is visible to Owner, Manager, and Cashier only; Barista is denied | Owner | Confirmed 2026-12-28 |
 
 ## 8. Data requirements
 

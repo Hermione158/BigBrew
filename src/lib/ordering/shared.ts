@@ -289,3 +289,20 @@ export type QueueRemake = {
   reason: string;
   recordedAt: Date;
 };
+
+// Paid orders only; never includes Senior/PWD ID data.
+export type OrderHistoryItem = {
+  productName: string;
+  quantity: number;
+};
+
+export type OrderHistoryEntry = {
+  id: string;
+  customerFirstName: string;
+  fulfillmentStatus: OrderStatus;
+  createdAt: Date;
+  payableCentavos: number;
+  refundedCentavos: number;
+  moneyState: MoneyState;
+  items: OrderHistoryItem[];
+};

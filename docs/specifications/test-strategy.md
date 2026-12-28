@@ -1,8 +1,8 @@
 # Test Strategy — Money, Refunds, Inventory, Permissions, and Failure Paths
 
-- **Status:** Reviewed — Gate 4 owner review complete 2026-12-24; optional Senior/PWD ID capture approved 2026-12-25; Senior/PWD ID number format and customer first-name validation confirmed and implemented 2026-12-27; tooling installed and tests exist for Slices 1–4 plus ADR-009 validation hardening (see `docs/PROGRESS.md`)
-- **Version:** 0.4
-- **Last updated:** 2026-12-27
+- **Status:** Reviewed — Gate 4 owner review complete 2026-12-24; optional Senior/PWD ID capture approved 2026-12-25; Senior/PWD ID number format and customer first-name validation confirmed and implemented 2026-12-27; orders history tests (BB-FR-010) added 2026-12-28; tests exist for Slices 1–6, ADR-009 validation hardening, and Orders history (see `docs/PROGRESS.md`)
+- **Version:** 0.5
+- **Last updated:** 2026-12-28
 - **Owner/reviewer:** Project owner
 - **Related requirements:** BB-FR-001..005, 007, 009..012, 014..019; BB-NFR-001..010
 - **Related ADRs:** ADR-002, ADR-003, ADR-004, ADR-005, ADR-006, ADR-007, ADR-009
@@ -106,6 +106,7 @@ Tooling is approved (Vitest + Playwright) but not installed yet; installation st
 ### 5.5 Status, reports, failures, security
 
 - **ORD-01:** Valid transitions only: placed→paid, paid→preparing, preparing→ready, ready→claimed, placed→cancelled. Invalid skips/backwards transitions rejected; fully refunded order not in queue and cannot be marked claimed.
+- **ORD-02 (BB-FR-010):** Orders history lists paid orders only (unpaid/cancelled excluded), defaults to Today in Asia/Manila, uses inclusive UTC+8 date boundaries, supports case-insensitive partial first-name search with LIKE wildcards escaped, newest first; refunded orders keep derived money state; no Senior/PWD ID or payment data returned; invalid/inverted dates show clear errors; Barista denied.
 - **REP-01:** Mixed period (orders with discounts, truncation, refunds) satisfies Gross − Discounts − Truncation − Refunds = Net Sales (approved formula); Top 5 reflects only the selected period filter; empty period returns zeros/empty state, not NaN/error.
 - **REP-02:** Report date filters use Asia/Manila boundaries; CSV values match on-screen values; export failure returns an error, not a truncated/partial file; no profit value appears.
 - **FAIL-01:** Connection loss during confirm/pay/refund/stock movement shows an error and does not report success; retry with same idempotency key creates/returns one result.
@@ -139,6 +140,8 @@ Resolved on 2026-12-24: test tooling approved (Vitest + Playwright, install in S
 Resolved on 2026-12-25: owner-provided prices confirmed as the current baseline (use them in fixtures); optional Senior/PWD ID type/number stored only on `discounts`, excluded from audit/reports/CSV/logs, with tests for both with-ID and without-ID discount paths (MON-06/MON-07).
 
 Resolved on 2026-12-27: Senior/PWD ID number must be blank or exactly `RR-PPMM-BBB-NNNNNNN` (2-4-3-7 digits, 19 characters, hyphens at fixed positions) for both Senior and PWD; first name must be at least 2 letters, no digits, max 100 characters, with Unicode letters/spaces/period/hyphen/apostrophe allowed. Tests must cover valid, invalid, and blank cases at unit, integration (including DB check constraints), and E2E levels; existing fixtures using `TEST-ID-...` must move to synthetic valid-format IDs (ADR-009).
+
+Resolved on 2026-12-28: Orders history (BB-FR-010) is paid-only with Today default, inclusive date range + first-name search, newest first, `take_order` roles only; covered by unit (`order-history.test.ts`), integration (`orders.test.ts` BB-FR-010), and E2E (`orders.spec.ts` history flow + Barista denial).
 
 ## 8. Learning note
 

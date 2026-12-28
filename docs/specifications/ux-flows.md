@@ -1,8 +1,8 @@
 # Mobile-First UX Flows and Wireframes
 
-- **Status:** Reviewed — Gate 4 owner review complete 2026-12-24; price confirmation and optional Senior/PWD ID capture 2026-12-25; Senior/PWD ID number format and customer first-name validation confirmed 2026-12-27; implementation follows slices 1–4
-- **Version:** 0.4
-- **Last updated:** 2026-12-27
+- **Status:** Reviewed — Gate 4 owner review complete 2026-12-24; price confirmation and optional Senior/PWD ID capture 2026-12-25; Senior/PWD ID number format and customer first-name validation confirmed 2026-12-27; orders history flow (BB-FR-010) documented 2026-12-28
+- **Version:** 0.5
+- **Last updated:** 2026-12-28
 - **Owner/reviewer:** Project owner
 - **Related requirements:** BB-FR-001..005, 009..012, 014..019; BB-NFR-003..005, 007..010
 - **Related ADRs:** ADR-006, ADR-007, ADR-009
@@ -338,7 +338,17 @@ Wireframe — mobile report card:
 3. Change role or deactivate/reactivate: confirmation; server enforces Owner-only, prevents removing the last active Owner; deactivation also revokes sessions; all audited.
 4. No delete-account action in v1; deactivate instead.
 
-## 12. Accessibility, responsive behavior, and resolved UX items
+## 12. Flow I — Orders history lookup (BB-FR-010)
+
+**Roles:** Owner, Manager, Cashier (Barista denied).
+
+1. Open **Orders** from the nav or Home. Default `From`/`To` = Today in Asia/Manila (UTC+8).
+2. Change `From`/`To` (inclusive) and/or enter optional `Customer first name`; press **Apply** (GET form, filters stay in the URL). Invalid/impossible dates or `To` before `From` show a clear error and no results.
+3. Cards newest first: customer first name, Manila date/time, combined status (`Paid`, `Paid · Partially Refunded`, `Claimed · Refunded`), `Payable ₱…` (plus `Refunded ₱…` when refunded), item summary, and **Open order** link. No Senior/PWD ID or payment details; unpaid and cancelled orders never appear.
+4. Empty state: `No paid orders found for this date range.`
+5. No pagination in v1.
+
+## 13. Accessibility, responsive behavior, and resolved UX items
 
 - Use semantic headings, labeled inputs, native buttons, visible focus, and clear error text linked to fields.
 - Contrast meets readable levels; do not use color alone for Low/Out/Paid/Refunded badges (include text/icon).
@@ -349,6 +359,7 @@ Wireframe — mobile report card:
 - **Resolved UX items (2026-12-24):** UI language = English only; first name required and asked once per order; Manager can edit menu/prices; Claimed marked by Owner/Manager/Cashier; remake recorded by Cashier/Manager/Owner; stock reasons = free text; negative stock blocked with clear error; Net Sales = Gross − Discounts − Truncation − Refunds; Top 5 = top 5 in the selected period; refund preview follows the per-drink truncation + last-line remainder rule; account creation/reset = Owner temporary password + forced change.
 - **Resolved UX items (2026-12-25):** menu prices/data follow the owner-confirmed list (server is source of truth); discount confirmation offers optional ID type (Senior/PWD) and ID number fields that never block the discount and are excluded from audit logs, reports, CSV, and logs.
 - **Resolved UX items (2026-12-27):** customer first name validates after trim (at least 2 letters, no digits, max 100, allowed Unicode letters/spaces/period/hyphen/apostrophe) with a clear inline error and no silent change; optional ID number validates to the exact 19-character `RR-PPMM-BBB-NNNNNNN` format for both Senior and PWD with a clear error and no silent strip/drop; blank ID number still allows the discount. Implementation follow-up: confirm the mobile ID input hint/keyboard allows typing hyphens (a strict numeric keypad may not expose `-`).
+- **Resolved UX items (2026-12-28):** orders history (`/orders`) defaults to Today in Asia/Manila, supports inclusive date range + optional first-name search, lists paid orders only (unpaid/cancelled excluded) newest first with `Open order`, shows clear invalid/inverted-date errors, and has no pagination in v1.
 - **Remaining open UX items:** none.
 - No visual or accessibility QA has been run yet; browser verification starts with implementation.
 

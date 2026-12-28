@@ -1,8 +1,8 @@
 # Menu and Ordering Specification
 
-- **Status:** Draft — content owner-confirmed 2026-12-22; Gate 2 updates owner-confirmed 2026-12-23; Gate 4 decisions owner-approved 2026-12-24; price provenance and optional Senior/PWD ID capture confirmed 2026-12-25; Red Velvet spelling, Crush Oreo, and included-only Whipped Cream confirmed 2026-12-26; customer first-name validation rules confirmed 2026-12-27; document review pending
-- **Version:** 0.6
-- **Last updated:** 2026-12-27
+- **Status:** Draft — content owner-confirmed 2026-12-22; Gate 2 updates owner-confirmed 2026-12-23; Gate 4 decisions owner-approved 2026-12-24; price provenance and optional Senior/PWD ID capture confirmed 2026-12-25; Red Velvet spelling, Crush Oreo, and included-only Whipped Cream confirmed 2026-12-26; customer first-name validation rules confirmed 2026-12-27; orders history (BB-FR-010) paid-only scope and filters confirmed 2026-12-28; document review pending
+- **Version:** 0.7
+- **Last updated:** 2026-12-28
 - **Owner/reviewer:** Project owner
 - **Related requirements:** BB-FR-001, BB-FR-002, BB-FR-003, BB-FR-004, BB-FR-010, BB-FR-016, BB-FR-017
 - **Related ADRs:** ADR-001, ADR-004, ADR-008, ADR-009
@@ -18,7 +18,7 @@ Let the cashier build an order from the real BigBrew menu, calculate the correct
 - Order building: category → flavor → size → sugar → Fruit Tea base → add-ons → first name → note → quantity.
 - Price calculation (category + size; included add-on free; extra add-ons paid).
 - Order statuses and the barista queue.
-- Sales history lookup.
+- Orders history lookup (BB-FR-010): paid orders only, Today default in Asia/Manila, date range + optional customer first-name search, newest first, `Open order` link (see §5.1).
 
 ### Out of scope
 - Customer accounts or customer-facing ordering.
@@ -58,6 +58,15 @@ Let the cashier build an order from the real BigBrew menu, calculate the correct
 14. The order appears in the barista queue.
 15. Barista (or Owner) marks **Preparing**, then **Ready**.
 16. Cashier calls the first name; Owner, Manager, or Cashier marks **Claimed**.
+
+### 5.1 Orders history lookup (BB-FR-010)
+
+1. Owner, Manager, or Cashier opens `/orders` (Barista denied on the server).
+2. Default range is **Today** in Asia/Manila (UTC+8). The user can change inclusive `From`/`To` dates (`YYYY-MM-DD`) and enter an optional customer first name, then press **Apply** (GET form; filters stay in the URL).
+3. Only **paid** orders appear (unpaid `Placed` and `Cancelled` are excluded), newest first. Partially/fully refunded orders stay listed with the derived money state (for example, `Paid · Partially Refunded`, `Paid · Refunded`).
+4. Each card shows customer first name, Manila date/time, status, payable (plus refunded amount when any), item summary, and an **Open order** link to the order detail.
+5. Empty range shows `No paid orders found for this date range.`; malformed/impossible dates or `To` before `From` show a clear error and no results.
+6. The list never loads or shows Senior/PWD ID data or payment details. No pagination in v1.
 
 ## 6. Alternate and failure workflows
 
@@ -135,6 +144,7 @@ The included add-on for a category is free. Any additional add-on is charged at 
 | BR-ORD-002 | Payment happens before preparation | Owner | Approved |
 | BR-ORD-003 | Barista and Owner mark Preparing/Ready; Manager and Cashier cannot. Owner, Manager, or Cashier mark Claimed | Owner | Preparing/Ready approved 2026-12-23; Claimed confirmed 2026-12-24 |
 | BR-ORD-004 | Order totals use integer centavos; discount and truncation follow `payments-discounts-refunds.md` | Owner | Approved |
+| BR-ORD-005 | Orders history (`/orders`) lists paid orders only (unpaid/cancelled excluded), defaults to Today in Asia/Manila, supports inclusive date range + optional first-name search, newest first; Owner/Manager/Cashier only; never shows Senior/PWD ID data; no pagination in v1 | Owner | Confirmed 2026-12-28 |
 
 ## 9. Data requirements
 
@@ -188,6 +198,7 @@ The included add-on for a category is free. Any additional add-on is charged at 
 | AC-MENU-010 | A barista account | It requests sales data | The server denies the request | Draft |
 | AC-MENU-011 | A first name of `A`, `123`, or `Juan123` | The cashier tries to confirm the order | A clear validation error is shown; the order is not created; the value is not silently changed or dropped | Draft |
 | AC-MENU-012 | First names `Jo`, `MJ`, `Jo-Ann`, `Ma. Cristina`, `D'Angelo`, or `Peña` | The order is confirmed | The order is accepted because each has at least 2 letters, no digits, and only allowed characters | Draft |
+| AC-MENU-013 | Paid and unpaid/cancelled orders | Cashier opens Orders with default Today, then filters by date range and first name | Paid orders appear newest first with items/status/payable and `Open order`; unpaid and cancelled are excluded; filters and errors behave per §5.1; Barista is denied | Draft |
 
 ## 14. Test scenarios
 

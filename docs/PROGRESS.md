@@ -1,13 +1,38 @@
 # BigBrew — Progress and Session Handoff
 
 - **Last updated:** 2026-12-28
-- **Overall status:** Gates 0–5 complete. Gate 6 in progress — **Slice 1 (authentication, roles, staff accounts)** committed/pushed 2026-12-26 (`29d56ff`); **Slice 2 (menu catalog and menu/price management)** approved, committed/pushed 2026-12-26 (`30928e0`); **Slice 3 (order creation and pricing)** approved, committed/pushed 2026-12-26 (`b02707e`); **Slice 4 (Senior/PWD discount and manual payment recording)** implemented and verified on the dev Supabase project 2026-12-26, approved and committed/pushed 2026-12-27 (`6c6493f`); **ADR-009 order input validation hardening** implemented, verified, committed/pushed 2026-12-27 (`39de4b2`); **Slice 5 (Barista queue and fulfillment statuses)** implemented, verified, approved, committed/pushed 2026-12-27 (`51501b2`); **Slice 6 (Refund and remake handling)** implemented, verified on the dev Supabase project, approved, committed/pushed 2026-12-28 (`911438e`).
+- **Overall status:** Gates 0–5 complete. Gate 6 in progress — **Slice 1 (authentication, roles, staff accounts)** committed/pushed 2026-12-26 (`29d56ff`); **Slice 2 (menu catalog and menu/price management)** approved, committed/pushed 2026-12-26 (`30928e0`); **Slice 3 (order creation and pricing)** approved, committed/pushed 2026-12-26 (`b02707e`); **Slice 4 (Senior/PWD discount and manual payment recording)** implemented and verified on the dev Supabase project 2026-12-26, approved and committed/pushed 2026-12-27 (`6c6493f`); **ADR-009 order input validation hardening** implemented, verified, committed/pushed 2026-12-27 (`39de4b2`); **Slice 5 (Barista queue and fulfillment statuses)** implemented, verified, approved, committed/pushed 2026-12-27 (`51501b2`); **Slice 6 (Refund and remake handling)** implemented, verified on the dev Supabase project, approved, committed/pushed 2026-12-28 (`911438e`); **Orders history page (BB-FR-010)** implemented, verified on the dev Supabase project, approved, committed and pushed 2026-12-28.
 - **Current SDLC phase:** Gate 6 — Implementation
-- **Current task:** Slice 6 completed and committed 2026-12-28; next is Slice 7 — Ingredient inventory, stock movements, low stock, stock log.
+- **Current task:** Orders history page (BB-FR-010) approved, committed and pushed 2026-12-28; next is Slice 7 — Ingredient inventory, stock movements, low stock, stock log.
 
 > This is a concise handoff, not a conversation transcript. Update it after every meaningful session. Never invent completed work or test results.
 
-## 0. Completed this session (2026-12-28) — Slice 6: Refund and remake handling
+## 0. Completed this session (2026-12-28) — Orders history page (BB-FR-010)
+
+### What exists now
+
+- **Scope:** approved requirement BB-FR-010 (Sales history and transaction lookup) — paid orders only (unpaid/cancelled excluded), default today in Asia/Manila, date range (`From`/`To`, `YYYY-MM-DD`) and optional customer first-name search, newest first, `Open order` link. No DB migration, no new dependency; `PLAN.md` and specs updated 2026-12-28 to record the approved paid-only scope and filters.
+- **Manila date helpers (`src/lib/ordering/order-history.ts`):** `isValidManilaDate`, `todayInManila`, `manilaDayStartUtc` (UTC+8, no DST), `resolveOrderHistoryFilter` — defaults omitted/blank dates to today, trims/caps search at 100 chars, rejects impossible/malformed dates and `To < From` with clear errors, returns UTC range `[startUtc, endExclusiveUtc)`.
+- **Read model (`src/lib/ordering/orders.ts`, types in `shared.ts`):** `getOrdersForHistory({ startUtc, endExclusiveUtc, firstName? })` joins `payments` (paid orders only), filters by Manila range and escaped case-insensitive first-name `ILIKE`, newest first, computes derived `moneyState` and `refundedCentavos` from refunds, item summary `{ productName, quantity }`; never loads discount/ID or payment details.
+- **Page + nav (`src/app/(app)/orders/page.tsx` new, `src/app/(app)/layout.tsx`, `src/app/(app)/home/page.tsx`):** `/orders` requires `take_order` (Owner/Manager/Cashier; Barista redirected to `/home?denied=1`), GET filter form (`From`, `To`, `Customer first name`, `Apply`), cards show customer name, Manila date/time, status (`Paid`, `Paid · Partially Refunded`, `Claimed · Refunded`, …), `Payable ₱…` (+ `· Refunded ₱…` when refunded), item summary, `Open order` link; empty state `No paid orders found for this date range.`; `Orders` nav link + Home button for `take_order` roles; bottom nav text adjusted for 6 items on mobile; stale Home copy updated.
+- **Tests:** new `tests/unit/order-history.test.ts` (6 tests — UTC+8 day windows, invalid/impossible dates, UTC boundary today, defaults/range, array/trim/cap, errors); `tests/integration/orders.test.ts` adds BB-FR-010 test (paid only, unpaid/cancelled excluded, Manila midnight boundary, case-insensitive/partial/escaped name search, no ID data, refunded order stays with derived state); `tests/e2e/orders.spec.ts` adds history flow (Cashier pays → moves to New order → Orders today → name filter → empty/date-range/inverted-range checks → Manager opens from history and refunds → `Paid · Refunded` + refunded amount shown) and Barista denied `/orders`.
+
+### Verified this session — exact commands / results
+
+- `npm run typecheck` — pass.
+- `npm run lint` — pass.
+- `npm run build` — pass (adds `/orders` route).
+- `npx vitest run tests/unit/order-history.test.ts` — **6 passed**; full unit suite `npx vitest run tests/unit` — **7 files, 109 passed**.
+- `npx vitest run tests/integration/orders.test.ts -t "BB-FR-010"` — **1 passed** (17 skipped by filter).
+- `npx vitest run tests/integration/orders.test.ts` — **18 passed** (137.93s; a combined run with the unit file hit the transient dev-Supabase 10s `beforeAll` `seedMenu` hook timeout, then passed alone).
+- E2E against production build on port 3100: `$env:PLAYWRIGHT_BASE_URL='http://localhost:3100'; npx playwright test tests/e2e/orders.spec.ts` — **8 passed** (2.3m). `tests/e2e/auth.spec.ts` and `menu.spec.ts` not rerun.
+
+### Not done / pending
+
+- Orders history page (BB-FR-010) approved, committed and pushed 2026-12-28. No pagination in v1 (approved; risk noted for very large ranges).
+- The 2 pre-existing cosmetic edits (`scripts/migrate.ts`, `src/lib/ordering/pricing.ts`) remain unstaged in the working tree.
+
+## 0.1 Completed this session (2026-12-28) — Slice 6: Refund and remake handling
 
 ### What exists now
 
@@ -59,7 +84,7 @@
 - Working tree still contains the 2 pre-existing cosmetic edits in `scripts/migrate.ts` and `src/lib/ordering/pricing.ts`, left untouched and unstaged.
 - Slice 7+ and production setup not started.
 
-## 0.1 Historical record (2026-12-27) — Slice 5: Barista queue and fulfillment statuses
+## 0.2 Historical record (2026-12-27) — Slice 5: Barista queue and fulfillment statuses
 
 ### What exists now
 
@@ -99,7 +124,7 @@
 - Slice 5 approved, committed and pushed 2026-12-27 as `51501b2` (docs status commit follows).
 - Slice 6 refunds/remakes (including excluding fully refunded orders from queue and blocking claim), later slices, and production setup not started.
 
-## 0.2 Historical record (2026-12-27) — ADR-009 order input validation hardening
+## 0.3 Historical record (2026-12-27) — ADR-009 order input validation hardening
 
 ### What exists now
 
@@ -133,13 +158,13 @@
 - Slice 5 (Barista queue and fulfillment statuses) and later slices not started.
 - Owner manual phone check of the new helpers/keyboard remains optional/recommended.
 
-## 0.3 Historical record (2026-12-26) — Slice 4: Senior/PWD discount and manual payment recording
+## 0.4 Historical record (2026-12-26) — Slice 4: Senior/PWD discount and manual payment recording
 
 > Historical record of Slice 4 implementation.
 
-## 0.4 Historical record (2026-12-27, docs-only before implementation) — validation rules confirmed and documented
+## 0.5 Historical record (2026-12-27, docs-only before implementation) — validation rules confirmed and documented
 
-- Owner confirmed the Senior/PWD ID number format (optional; blank allowed; else exact 19-char `RR-PPMM-BBB-NNNNNNN` for both Senior and PWD) and first-name rules (required, max 100, at least 2 letters, no digits, Unicode letters/spaces/period/hyphen/apostrophe only), with server + DB checks and clear errors. Recorded in ADR-009, ADR-004 amendment, PLAN, implementation-plan, specs, TODO. Implementation completed in §0 above.
+- Owner confirmed the Senior/PWD ID number format (optional; blank allowed; else exact 19-char `RR-PPMM-BBB-NNNNNNN` for both Senior and PWD) and first-name rules (required, max 100, at least 2 letters, no digits, Unicode letters/spaces/period/hyphen/apostrophe only), with server + DB checks and clear errors. Recorded in ADR-009, ADR-004 amendment, PLAN, implementation-plan, specs, TODO. Implementation completed in §0.3 above.
 
 ### What exists now
 
@@ -221,9 +246,9 @@
 
 ## 2. Repository and implementation state
 
-- **Git:** repository `C:\Users\micha\Downloads\BigBrew_Project` (own repo, `main`), Slice 6 feature commit `911438e` (committed/pushed 2026-12-28); Slice 5 `51501b2` (2026-12-27); validation hardening `39de4b2`; Slice 4 `6c6493f`; Slice 3 `b02707e`; Slice 2 `30928e0`; Slice 1 `29d56ff`; earlier `c2a732f`, `7a05a17`, `6140cb5`.
-- **Working tree:** only the 2 pre-existing cosmetic edits remain uncommitted and unstaged (`scripts/migrate.ts` trailing space, `src/lib/ordering/pricing.ts` removed blank line), preserved untouched. Slice 6 code/docs/migration (`drizzle/0005_refunds_remakes.sql` etc.) committed/pushed as `911438e`. `.env.local` is ignored and was never staged.
-- **Docs status update:** Slice 6 approved, committed/pushed 2026-12-28 (`911438e`). Slice 7 next.
+- **Git:** repository `C:\Users\micha\Downloads\BigBrew_Project` (own repo, `main`), Orders history (BB-FR-010) committed/pushed 2026-12-28; Slice 6 feature commit `911438e` (committed/pushed 2026-12-28); Slice 5 `51501b2` (2026-12-27); validation hardening `39de4b2`; Slice 4 `6c6493f`; Slice 3 `b02707e`; Slice 2 `30928e0`; Slice 1 `29d56ff`; earlier `c2a732f`, `7a05a17`, `6140cb5`.
+- **Working tree:** only the 2 pre-existing cosmetic edits remain uncommitted and unstaged (`scripts/migrate.ts` trailing space, `src/lib/ordering/pricing.ts` removed blank line), preserved untouched. All Orders history (BB-FR-010) code, tests, and docs were committed/pushed 2026-12-28. Slice 6 code/docs/migration (`drizzle/0005_refunds_remakes.sql` etc.) committed/pushed as `911438e`. `.env.local` is ignored and was never staged.
+- **Docs status update:** Slice 6 approved, committed/pushed 2026-12-28 (`911438e`). Orders history (BB-FR-010) approved, committed/pushed 2026-12-28. Slice 7 next.
 - **Local env names:** `NEXT_PUBLIC_SUPABASE_URL`, `NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY`, `SUPABASE_SECRET_KEY`, `DATABASE_URL` (transaction pooler 6543 + `?sslmode=require`). No secrets are recorded in docs.
 - **Development Supabase project:** created 2026-12-25 (`bigbrew-dev`), public signup disabled, automatic RLS/table grants off, Data API on but blocked for app tables via grants + RLS. Migrations `0000` + `0001` + `0002` + `0003_discounts_payments` + `0004_validation_hardening` + `0005_refunds_remakes` applied; menu seeded; real dev Owner seeded by owner (owner-reported, not re-checked here). Existing invalid dev rows were inspected and deleted with explicit owner approval before migration `0004`.
 - **Production Supabase project:** not created (deferred).
@@ -231,6 +256,12 @@
 - **Test tooling:** installed; browser binaries on this machine only. No CI.
 
 ## 3. Documentation changed
+
+### 2026-12-28 (Orders history BB-FR-010 implemented)
+
+- `docs/PLAN.md`, `docs/PROGRESS.md`, `docs/TODO.md`, `docs/implementation-plan.md`, and the specifications `menu-and-ordering.md`, `ux-flows.md`, `roles-permissions.md`, `test-strategy.md`, `requirements-register.md` — record the approved paid-only scope, Today/date-range/first-name filters, permission, tests, and completed status.
+- Code added/changed: `src/lib/ordering/order-history.ts` (new), `src/lib/ordering/shared.ts`, `src/lib/ordering/orders.ts`, `src/app/(app)/orders/page.tsx` (new), `src/app/(app)/layout.tsx`, `src/app/(app)/home/page.tsx`, `tests/unit/order-history.test.ts` (new), `tests/integration/orders.test.ts`, `tests/e2e/orders.spec.ts`.
+- No migration, no new dependency.
 
 ### 2026-12-28 (Slice 6 implemented)
 
@@ -258,8 +289,8 @@
 
 ## 4. Tests and verification status (cumulative)
 
-- Typecheck, lint, build, unit + integration tests pass on dev (targeted unit/integration runs; full parallel `npm test` hit dev-Supabase 10s hook timeouts on `seedMenu`/cleanup hooks — see §0 "Verified"). E2E orders — 7 passed against production build on port 3100 (2026-12-28). E2E menu/auth were not rerun this session.
-- Security controls implemented/tested on dev: RLS + revoked grants + Data API block on all 15 app tables (adds `refunds`, `refund_lines`, `remakes`), active-profile gating, idle signed cookie, generic sign-in errors, server-side permission + state checks on menu/order/discount/payment/queue-status/refund/remake actions, audit rows for menu changes, order creation, cancellation, discount, payment, fulfillment status, refund, and remake changes without secrets/ID numbers, audit-failure rollback, unique order payment/discount/refund/remake idempotency keys, refund/remake row locking and state checks, last-Owner guard, Auth bans on deactivate, secure production cookies, secret scan clean (Slice 1); ADR-009 validation server + DB check constraints and clear UI errors (2026-12-27); Slice 5 minimized queue projection and strict transitions (2026-12-27); Slice 6 true-remake no-money path, cash-only server-calculated refunds, role gates, derived money state, queue exclusion of fully refunded orders (2026-12-28).
+- Typecheck, lint, build, unit + integration tests pass on dev (targeted unit/integration runs; full parallel `npm test` and some full integration-file runs hit dev-Supabase 10s `beforeAll` `seedMenu` hook timeouts — see §0 "Verified"; no assertion failed). E2E orders — 8 passed against production build on port 3100 (2026-12-28). E2E menu/auth were not rerun this session.
+- Security controls implemented/tested on dev: RLS + revoked grants + Data API block on all 15 app tables (adds `refunds`, `refund_lines`, `remakes`), active-profile gating, idle signed cookie, generic sign-in errors, server-side permission + state checks on menu/order/discount/payment/queue-status/refund/remake actions and `/orders` (`take_order` only), audit rows for menu changes, order creation, cancellation, discount, payment, fulfillment status, refund, and remake changes without secrets/ID numbers, audit-failure rollback, unique order payment/discount/refund/remake idempotency keys, refund/remake row locking and state checks, last-Owner guard, Auth bans on deactivate, secure production cookies, secret scan clean (Slice 1); ADR-009 validation server + DB check constraints and clear UI errors (2026-12-27); Slice 5 minimized queue projection and strict transitions (2026-12-27); Slice 6 true-remake no-money path, cash-only server-calculated refunds, role gates, derived money state, queue exclusion of fully refunded orders (2026-12-28); Orders history paid-only projection with Manila date bounds, escaped name search, and no ID/payment data (2026-12-28).
 - Not verified: real-device shop workflow; production Supabase/Vercel deployment; backup/restore drill; Owner MFA; report priority order; auth/menu E2E reruns after later nav changes; Slice 7+ not started.
 
 ## 5. Open questions and blockers
@@ -286,6 +317,7 @@ Immediate:
 - [x] Implement 2026-12-27 order input validation hardening and verify (server validation + DB check constraints `0004` + mobile UI + unit/integration/E2E tests). Committed/pushed 2026-12-27 (`39de4b2`).
 - [x] Slice 5 — Barista queue and fulfillment statuses implemented, verified, approved, committed/pushed 2026-12-27 (`51501b2`).
 - [x] Slice 6 — Refund and remake handling implemented, verified on dev, approved, committed/pushed 2026-12-28 (`911438e`; migration `0005_refunds_remakes` applied on dev).
+- [x] Orders history page (BB-FR-010) implemented and verified on dev 2026-12-28 (paid orders only, Today default, date range + first-name search); approved, committed and pushed 2026-12-28.
 
 ## 6. Recommended next task
 
@@ -295,7 +327,7 @@ Immediate:
 
 ### Start here next session
 
-Read `AGENTS.md`, `docs/PLAN.md`, this file, and `docs/TODO.md`. Verify the working tree/commit state first — Slice 6 was committed/pushed 2026-12-28 as `911438e` (Slice 5 `51501b2`, validation hardening `39de4b2`, Slice 4 `6c6493f`). Migration `0005_refunds_remakes` was already applied to the **dev** DB only. Next: open `docs/implementation-plan.md` §5 Slice 7 (inventory) and its specs.
+Read `AGENTS.md`, `docs/PLAN.md`, this file, and `docs/TODO.md`. Verify the working tree/commit state first — Slice 6 was committed/pushed 2026-12-28 as `911438e` (Slice 5 `51501b2`, validation hardening `39de4b2`, Slice 4 `6c6493f`) and the Orders history page (BB-FR-010) was approved, committed and pushed 2026-12-28; only the 2 pre-existing cosmetic edits (`scripts/migrate.ts`, `src/lib/ordering/pricing.ts`) remain unstaged. Migration `0005_refunds_remakes` was already applied to the **dev** DB only. Next: open `docs/implementation-plan.md` §5 Slice 7 (inventory) and its specs.
 
 ### Important context to preserve
 
@@ -308,6 +340,7 @@ Read `AGENTS.md`, `docs/PLAN.md`, this file, and `docs/TODO.md`. Verify the work
 - Praf flavors stay one category (₱49/₱59, included Whipped Cream); order builder shows Cream-Based first, then Coffee-Based (owner-confirmed 2026-12-26).
 - Fulfillment state and derived money state are separate (`moneyState` = `unpaid` / `paid` / `partially_refunded` / `refunded`, derived from payment + refund sum vs payable; never stored on `orders`); refunds never overwrite fulfillment history. Refunds are per drink, cash only (even for GCash-paid orders), Manager/Owner only, server-calculated; the refund that completes a full refund returns `payable − already refunded` with any remainder on the last refund line. Remake is the default remedy on paid orders: no money/stock rows, quantity `1..ordered` per task (no cumulative cap), `pending → done` one-way (Barista/Owner), pending remakes show on the queue even if the order is Claimed. Fully refunded orders leave the queue and cannot advance.
 - Permissions (full matrix in `src/lib/permissions.ts`): take_order/mark_payment/apply_discount/approve_refund(no cashier)/record_remake = Owner/Manager/Cashier per matrix; Preparing/Ready + remake Done = Barista/Owner; Claimed = Owner/Manager/Cashier; menu/prices = Owner/Manager; users = Owner only; on the server always.
+- Orders history (`/orders`, BB-FR-010): paid orders only (inner join `payments`; unpaid/cancelled excluded), default Today in Asia/Manila (UTC+8 fixed), inclusive date range + optional case-insensitive first-name search (LIKE wildcards escaped), newest first, `take_order` only (Barista denied); read model never loads discount/ID or payment details; no pagination in v1 (approved).
 - Data API lockdown pattern for every new table migration: enable RLS with no permissive policies + revoke all from `anon`, `authenticated`; app DB access is server-only via Drizzle using `DATABASE_URL`.
 - Keep `max_pipeline: 1` on the postgres.js client; without it, concurrent queries hang through the Supabase transaction pooler.
 - Integration tests use the dev Supabase project only, unique run IDs, and cleanup; cleanup deletes `refund_lines`, `remakes`, `refunds` before order items/orders/users. E2E creates/removes its own temporary auth users (Cashier, Barista, Manager), menu rows, pays, discounts, refunds, remakes, and orders. Use fake data only; never real staff/customer data.
@@ -317,4 +350,4 @@ Read `AGENTS.md`, `docs/PLAN.md`, this file, and `docs/TODO.md`. Verify the work
 
 ### Current verification status
 
-Slices 1–6 and ADR-009 validation hardening are committed/pushed (`29d56ff`, `30928e0`, `b02707e`, `6c6493f`, `39de4b2`, `51501b2`, `911438e`). Slice 6 is implemented and verified on dev per §0 (dev migration `0005_refunds_remakes` applied; typecheck, lint, build pass; targeted unit/integration tests pass; 7 Playwright order E2E tests passed against production build on port 3100). Slice 7+, and production setup remain not started.
+Slices 1–6 and ADR-009 validation hardening are committed/pushed (`29d56ff`, `30928e0`, `b02707e`, `6c6493f`, `39de4b2`, `51501b2`, `911438e`). Slice 6 is implemented and verified on dev per §0.1 (dev migration `0005_refunds_remakes` applied). The Orders history page (BB-FR-010) is implemented, verified on dev per §0 (typecheck, lint, build pass; unit/integration tests; 8 Playwright order E2E tests passed against production build on port 3100), and approved, committed and pushed 2026-12-28. Slice 7+, and production setup remain not started.
