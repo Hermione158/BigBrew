@@ -46,6 +46,10 @@ export function manilaDayStartUtc(date: string): Date {
   return new Date(Date.UTC(year, month - 1, day) - MANILA_UTC_OFFSET_MS);
 }
 
+export function isSameManilaDay(instant: Date, now: Date = new Date()): boolean {
+  return todayInManila(instant) === todayInManila(now);
+}
+
 export function resolveOrderHistoryFilter(
   params: OrderHistorySearchParams,
   now: Date = new Date(),

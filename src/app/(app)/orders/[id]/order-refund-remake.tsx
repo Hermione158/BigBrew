@@ -4,7 +4,7 @@ import { useRouter } from 'next/navigation';
 import { useState, useTransition } from 'react';
 import { formatPesos } from '@/lib/menu/shared';
 import { allocateRefund } from '@/lib/ordering/refunds';
-import { MAX_REASON_LENGTH } from '@/lib/ordering/shared';
+import { MAX_REASON_LENGTH, REMEDY_WINDOW_ERROR } from '@/lib/ordering/shared';
 import { approveRefund, recordRemake } from '../refund-actions';
 
 export type RefundableDrink = {
@@ -27,6 +27,7 @@ export function OrderRefundRemake({
   discountRateBps,
   drinks,
   canApproveRefund,
+  remedyOpen,
 }: {
   orderId: string;
   actorName: string;
@@ -35,6 +36,7 @@ export function OrderRefundRemake({
   discountRateBps: number;
   drinks: RefundableDrink[];
   canApproveRefund: boolean;
+  remedyOpen: boolean;
 }) {
   const router = useRouter();
   const [selectedId, setSelectedId] = useState<string | null>(null);
@@ -151,7 +153,11 @@ export function OrderRefundRemake({
       <h2 id="refund-remake-heading" className="text-base font-bold">
         Refund / remake
       </h2>
-      {!drink ? (
+      {!remedyOpen ? (
+        <p className="rounded-xl border border-stone-200 bg-white p-4 text-sm text-stone-600">
+          {REMEDY_WINDOW_ERROR}
+        </p>
+      ) : !drink ? (
         <ul className="space-y-2">
           {drinks.map((row) => {
             const rowRemaining = row.quantity - row.refundedQuantity;

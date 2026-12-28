@@ -759,6 +759,37 @@ test.describe('order creation and cancellation', () => {
     await expect(page.getByText('Refund Guest')).toHaveCount(0);
   });
 
+  test('Refunds and remakes are closed after the payment day in Asia/Manila', async ({ page }) => {
+    await signInCashier(page);
+    const orderId = await createDiscountOrder(page, 'Old Guest');
+    await page.getByRole('button', { name: 'Cash ₱71.00', exact: true }).click();
+    await page.getByRole('button', { name: 'Confirm payment' }).click();
+    await expect(page.getByText('Paid · manually marked as paid by E2E Order Cashier')).toBeVisible();
+
+    const { client, db } = createDb(process.env.DATABASE_URL!);
+    try {
+      await db
+        .update(payments)
+        .set({ markedAt: new Date(Date.now() - 2 * 24 * 60 * 60 * 1000) })
+        .where(eq(payments.orderId, orderId));
+    } finally {
+      await client.end({ timeout: 2 });
+    }
+
+    const windowMessage =
+      'Refunds and remakes are only allowed on the day the order was paid (Asia/Manila).';
+    await page.reload();
+    await expect(page.getByText(windowMessage)).toBeVisible();
+    await expect(page.getByRole('button', { name: 'Refund / remake' })).toHaveCount(0);
+    await signOut(page);
+
+    await signInManager(page);
+    await page.goto(`/orders/${orderId}`);
+    await expect(page.getByRole('heading', { name: 'Old Guest' })).toBeVisible();
+    await expect(page.getByText(windowMessage)).toBeVisible();
+    await expect(page.getByRole('button', { name: 'Refund / remake' })).toHaveCount(0);
+  });
+
   test('Cashier finds a previous paid order in Orders history; Manager refunds it there', async ({ page }) => {
     const historyGuest = `History ${letterRunId}`;
     const unpaidGuest = `Unpaid ${letterRunId}`;

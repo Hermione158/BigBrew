@@ -15,11 +15,13 @@ import {
   remakes,
 } from '@/db/schema';
 import { requirePermission } from '@/lib/auth/current-user';
+import { isSameManilaDay } from '@/lib/ordering/order-history';
 import { allocateRefund, deriveMoneyState } from '@/lib/ordering/refunds';
-import type {
-  ApproveRefundInput,
-  CompleteRemakeInput,
-  RecordRemakeInput,
+import {
+  REMEDY_WINDOW_ERROR,
+  type ApproveRefundInput,
+  type CompleteRemakeInput,
+  type RecordRemakeInput,
 } from '@/lib/ordering/shared';
 import {
   approveRefundSchema,
@@ -61,11 +63,12 @@ export async function recordRemake(input: RecordRemakeInput): Promise<RefundActi
       if (!item) return { error: 'Drink not found.' };
 
       const [payment] = await tx
-        .select({ id: payments.id })
+        .select({ id: payments.id, markedAt: payments.markedAt })
         .from(payments)
         .where(eq(payments.orderId, item.orderId))
         .limit(1);
       if (!payment) return { error: 'Remakes can only be recorded for paid orders.' };
+      if (!isSameManilaDay(payment.markedAt)) return { error: REMEDY_WINDOW_ERROR };
 
       if (data.quantity > item.quantity) {
         return { error: `Remake quantity cannot be more than the ordered quantity (${item.quantity}).` };
@@ -223,11 +226,12 @@ export async function approveRefund(input: ApproveRefundInput): Promise<RefundAc
       if (!order) return { error: 'Order not found.' };
 
       const [payment] = await tx
-        .select({ id: payments.id })
+        .select({ id: payments.id, markedAt: payments.markedAt })
         .from(payments)
         .where(eq(payments.orderId, order.id))
         .limit(1);
       if (!payment) return { error: 'Only paid orders can be refunded.' };
+      if (!isSameManilaDay(payment.markedAt)) return { error: REMEDY_WINDOW_ERROR };
 
       const itemRows = await tx
         .select({

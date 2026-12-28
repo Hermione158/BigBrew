@@ -4,7 +4,7 @@
 - **Date:** 2026-12-22
 - **Decision owner:** Project owner
 - **Related requirements/specifications:** BB-DEC-011, BB-DEC-012, BB-DEC-015; BB-FR-004, BB-FR-014, BB-FR-015; BB-NFR-009; `docs/specifications/payments-discounts-refunds.md`
-- **Supersedes / superseded by:** N/A (amended by Gate 2 decisions on 2026-12-23: per-drink refunds, refunds after Claimed, remake task on the barista queue; amended by Gate 4 review 2026-12-24: refund allocation rounding rule; amended 2026-12-25: optional Senior/PWD ID type and number capture on `discounts`; amended 2026-12-27: exact Senior/PWD ID number format and validation, see ADR-009; see `docs/PLAN.md` and `docs/specifications/payments-discounts-refunds.md`)
+- **Supersedes / superseded by:** N/A (amended by Gate 2 decisions on 2026-12-23: per-drink refunds, refunds after Claimed, remake task on the barista queue; amended by Gate 4 review 2026-12-24: refund allocation rounding rule; amended 2026-12-25: optional Senior/PWD ID type and number capture on `discounts`; amended 2026-12-27: exact Senior/PWD ID number format and validation, see ADR-009; amended 2026-12-28: same-day refund/remake window; see `docs/PLAN.md` and `docs/specifications/payments-discounts-refunds.md`)
 
 ## 1. Context
 
@@ -80,6 +80,14 @@ Refund/remake rules:
 - Invalid values are rejected with a clear error; the value is not auto-stripped, auto-formatted, or silently dropped. Validate on the server, enforce with a PostgreSQL check constraint, and test direct database rejection.
 - The ID number stays excluded from audit logs, reports, CSV exports, application logs, and error messages, and is not shown to Barista. See ADR-009.
 
+### 2026-12-28 amendment — same-day refund/remake window (owner-approved)
+
+- A refund or remake can only be **recorded on the same Asia/Manila calendar day as the payment** (`payments.marked_at`, fixed UTC+8, no DST). This applies to both remedies and all roles, including Owner; there is no override.
+- The window is enforced on the server (`approveRefund`, `recordRemake`) and reflected in the order screen, which hides the Refund / remake controls after the payment day and shows: `Refunds and remakes are only allowed on the day the order was paid (Asia/Manila).`
+- Rejections write no refund, refund line, remake, or audit row. Existing rules still apply within the day (per-drink caps, cash only, Manager/Owner approval for refunds, refunds after Claimed allowed).
+- Idempotent retries of already-recorded requests return the recorded result even after the day ends; a Pending remake recorded on the payment day can still be marked Done by the Barista/Owner after midnight.
+- No database migration and no new dependency; this narrows the existing BR-REF-008 "refunds after Claimed" rule with the same-day limit (BR-REF-013).
+
 ## 5. Consequences
 
 - Positive consequences: exact money handling; matches the practice; reports reconcile; refunds are controlled.
@@ -93,6 +101,7 @@ Refund/remake rules:
 - No payment secrets or card data.
 - Optional Senior/PWD ID type/number: stored only on `discounts`; never in audit logs, reports, CSV exports, or logs; no ID image. (Added 2026-12-25.) ID number validated to the 19-character `RR-PPMM-BBB-NNNNNNN` format when present, with a DB check constraint; no auto-strip or silent drop. (Amended 2026-12-27, ADR-009.)
 - Refund records must include amount, reason, approver, and timestamp.
+- Refunds and remakes are only recorded on the same Asia/Manila day as the payment; the server checks `payments.marked_at`, writes nothing when rejected, and the order screen shows the closed-window message. (Added 2026-12-28.)
 
 ## 7. Approval
 

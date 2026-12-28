@@ -1,9 +1,9 @@
 # BigBrew POS and Inventory — Project Plan
 
 - **Project name:** BigBrew POS and Inventory System
-- **Document status:** Baseline v1 — owner-confirmed 2026-12-22; Gate 2–3 decisions approved 2026-12-23; BB-DEC-019 (Supabase Auth + Drizzle ORM) approved 2026-12-24; Gate 4 outputs reviewed and decisions approved 2026-12-24; Gate 5 plan recorded 2026-12-25; price baseline confirmed and optional Senior/PWD ID capture approved 2026-12-25; Senior/PWD ID number format and customer first-name validation confirmed 2026-12-27 (ADR-009); orders history (BB-FR-010) paid-only scope and filters approved 2026-12-28
+- **Document status:** Baseline v1 — owner-confirmed 2026-12-22; Gate 2–3 decisions approved 2026-12-23; BB-DEC-019 (Supabase Auth + Drizzle ORM) approved 2026-12-24; Gate 4 outputs reviewed and decisions approved 2026-12-24; Gate 5 plan recorded 2026-12-25; price baseline confirmed and optional Senior/PWD ID capture approved 2026-12-25; Senior/PWD ID number format and customer first-name validation confirmed 2026-12-27 (ADR-009); orders history (BB-FR-010) paid-only scope and filters approved 2026-12-28; same-day refund/remake window approved 2026-12-28 (ADR-004 amendment)
 - **Last updated:** 2026-12-28
-- **Project phase:** Gates 0–5 complete; Gate 6 in progress (Slice 1 committed/pushed; Slice 2 committed/pushed; Slice 3 committed/pushed; Slice 4 approved, committed and pushed 2026-12-27 as `6c6493f`; ADR-009 validation hardening committed/pushed 2026-12-27 as `39de4b2`; Slice 5 approved, committed and pushed 2026-12-27 as `51501b2`; Slice 6 approved, committed and pushed 2026-12-28 as `911438e`; Orders history page (BB-FR-010) implemented, verified on dev, approved, committed and pushed 2026-12-28; Slice 7 next)
+- **Project phase:** Gates 0–5 complete; Gate 6 in progress (Slice 1 committed/pushed; Slice 2 committed/pushed; Slice 3 committed/pushed; Slice 4 approved, committed and pushed 2026-12-27 as `6c6493f`; ADR-009 validation hardening committed/pushed 2026-12-27 as `39de4b2`; Slice 5 approved, committed and pushed 2026-12-27 as `51501b2`; Slice 6 approved, committed and pushed 2026-12-28 as `911438e`; Orders history page (BB-FR-010) implemented, verified on dev, approved, committed and pushed 2026-12-28; same-day refund/remake window implemented, verified on dev, approved, committed and pushed 2026-12-28; Slice 7 next)
 - **Project type:** Self-project for capstone preparation (no fixed deadline)
 
 > This plan records what the owner confirmed during discovery on 2026-12-22. Items marked **Open** must not be treated as decided. Do not implement a business rule until its source and owner approval are recorded.
@@ -31,7 +31,7 @@ Current real-world setup:
 - Payment recording: Cash and GCash (manual; cashier marks paid).
 - Fulfillment status flow: Placed → Paid → Preparing → Ready → Claimed; Cancelled (before payment). Money/refund state is derived separately: Unpaid, Paid, Partially Refunded, Refunded.
 - Barista queue on the barista's own phone (Preparing / Ready, plus Pending remake tasks).
-- Refund and remake handling: per drink; remake is the default remedy; cash refund is exceptional and needs Manager/Owner approval; refunds after Claimed are allowed with Manager/Owner approval.
+- Refund and remake handling: per drink; remake is the default remedy; cash refund is exceptional and needs Manager/Owner approval; refunds after Claimed are allowed with Manager/Owner approval; refunds and remakes can only be recorded on the same Asia/Manila day as the payment.
 - Orders history lookup (BB-FR-010): `/orders` shows paid orders only (unpaid/cancelled excluded), default Today in Asia/Manila, inclusive date range (`From`/`To`) + optional customer first-name search, newest first, `Open order` link; no pagination in v1.
 - Ingredient inventory: owner-defined ingredients, units (pack/bottle/piece), manual stock movements, low-stock thresholds, stock log.
 - Reports: sales summary, top 5 items, peak times, top by category, low/out-of-stock, stock log; CSV export and print/PDF.
@@ -84,6 +84,7 @@ Current real-world setup:
 | Price baseline & Senior/PWD ID | Owner-provided prices are the confirmed current baseline (HotBrew names follow the printed board as instructed); optional Senior/PWD ID type/number stored only on `discounts`, never in audit logs, reports, CSV, or logs | Owner confirmation 2026-12-25; `menu-and-ordering.md`, `data-model.md`, `security.md`, `payments-discounts-refunds.md`, ADR-004 amendment |
 | Order input validation | Senior/PWD ID number (same format for Senior and PWD): optional; blank allowed; if entered, exactly 19 characters `RR-PPMM-BBB-NNNNNNN` (2 digits, `-`, 4 digits, `-`, 3 digits, `-`, 7 digits = 16 digits + 3 hyphens); invalid rejected clearly, never silently dropped or auto-stripped; DB check constraint. Customer first name: required, trimmed non-empty, max 100 chars, at least 2 letters, no digits, Unicode letters/spaces/period/hyphen/apostrophe only; invalid rejected clearly; DB check constraint | Owner confirmation 2026-12-27; ADR-009; `data-model.md`, `menu-and-ordering.md`, `payments-discounts-refunds.md`, `ux-flows.md`, `security.md`, `test-strategy.md` |
 | Orders history (BB-FR-010) | Paid orders only (unpaid/cancelled excluded); default Today in Asia/Manila (UTC+8); inclusive `From`/`To` date range + optional customer first-name search; newest first; `Open order` link; Owner/Manager/Cashier only (`take_order`), Barista denied; no pagination in v1; no Senior/PWD ID or payment details in the list | Owner approval 2026-12-28; `menu-and-ordering.md`, `ux-flows.md`, `test-strategy.md`; implemented per `docs/PROGRESS.md` |
+| Refund/remake same-day window | Refunds and remakes can only be recorded on the same Asia/Manila calendar day as the payment (`payments.marked_at`), for both remedies and all roles, with no override; retries of already-recorded requests stay idempotent; marking an existing Pending remake Done is not blocked | Owner approval 2026-12-28; ADR-004 amendment; `payments-discounts-refunds.md`, `ux-flows.md`, `test-strategy.md`; implemented per `docs/PROGRESS.md` |
 
 ## 4. Users and access control
 
@@ -96,7 +97,7 @@ Current real-world setup:
 
 Authorization is enforced on the server, not only hidden in the UI. See `docs/specifications/roles-permissions.md`.
 
-Gate 2 permissions confirmed 2026-12-23: only the **Barista and Owner** can mark Preparing/Ready. Remake tasks move `Pending → Done`, marked by the Barista or Owner. Refunds after Claimed are allowed with Manager/Owner approval.
+Gate 2 permissions confirmed 2026-12-23: only the **Barista and Owner** can mark Preparing/Ready. Remake tasks move `Pending → Done`, marked by the Barista or Owner. Refunds after Claimed are allowed with Manager/Owner approval on the same Asia/Manila payment day.
 
 ## 5. Business rules
 
@@ -141,7 +142,8 @@ Gate 2 permissions confirmed 2026-12-23: only the **Barista and Owner** can mark
 - Refunds are **per drink (unit)**, even when an order line has quantity > 1; not automatically the whole order. Refunded quantity cannot exceed the ordered quantity.
 - Default remedy for a wrong item: **remake/replace**, with no money movement. Record the remake as a task on the barista queue (`Pending → Done`, marked by the Barista or Owner). Its stock effect is recorded manually as a stock movement; there is no automatic deduction.
 - Cash refund is exceptional (for example, a bad seal caused a spill) and requires **Manager/Owner approval**.
-- Refunds may be recorded **after Claimed**, with Manager/Owner approval.
+- Refunds may be recorded **after Claimed**, with Manager/Owner approval, within the same payment day.
+- Refunds and remakes can only be **recorded on the same Asia/Manila calendar day as the payment** (`payments.marked_at`), for both remedies and all roles, with no override (owner-approved 2026-12-28; ADR-004 amendment). Retrying an already-recorded request with the same idempotency key still returns the recorded result; a Pending remake recorded on the payment day can still be marked Done after midnight.
 - Partial refund amount: the affected drink's discounted unit price, truncated, × quantity. The refund that completes a full refund equals `payable − total already refunded`, with the remainder above the truncated lines placed on the last refund line (same transaction). Total refunds never exceed the original payable.
 - Full refund: refund the original payable, not the sum of per-drink truncated amounts. Example: 3 drinks × ₱31.00 with Senior/PWD → payable ₱74.00; partial refunds are ₱24.00 per drink; the final refund is ₱26.00 so the total is ₱74.00. The remainder can exceed ₱1 for multi-drink orders.
 - Remake quantity per task is `1..ordered quantity`; no cumulative remake cap. Remakes are recorded by Cashier/Manager/Owner and marked Done by Barista/Owner.
@@ -202,7 +204,7 @@ Unpaid → Paid → Partially Refunded → Refunded
 - A fully Refunded order leaves the barista queue and cannot be marked Claimed.
 - A partially refunded order shows which drinks were refunded; the remaining drinks still move through preparation.
 - A remake is recorded per drink and tracked as `Pending → Done` (marked by the Barista or Owner), separate from the fulfillment and money/refund states.
-- Refunds may be recorded after Claimed with Manager/Owner approval.
+- Refunds may be recorded after Claimed with Manager/Owner approval on the same payment day; refunds and remakes are only recorded on that day (Asia/Manila).
 
 ## 7. Non-functional requirements
 
@@ -233,7 +235,7 @@ Unpaid → Paid → Partially Refunded → Refunded
 | BB-DEC-009 | Stock workflow | Closed | Manual movements; free-text reasons; no fixed count schedule; negative stock blocked; whole units only (Gate 4 review 2026-12-24) |
 | BB-DEC-010 | Reports/hardware/connectivity | Closed | Reports defined (Net Sales formula, Top 5 in selected period); phones + WiFi with manual paper fallback when WiFi is down; hosting in ADR-006 (Gate 4 review 2026-12-24) |
 | BB-DEC-011 | Money rounding | Closed | Truncate final total after discount; all payments |
-| BB-DEC-012 | Refund/remake | Closed | Per drink; remake default; cash refund exceptional; Manager/Owner approval; refunds allowed after Claimed |
+| BB-DEC-012 | Refund/remake | Closed | Per drink; remake default; cash refund exceptional; Manager/Owner approval; refunds allowed after Claimed; same-day refund/remake window approved 2026-12-28 (BB-DEC-023) |
 | BB-DEC-013 | Profit report | Closed | Deferred (no cost data) |
 | BB-DEC-014 | Barista handoff | Closed | Barista's own phone |
 | BB-DEC-015 | Discount approval | Closed | Cashier after ID check |
@@ -244,6 +246,7 @@ Unpaid → Paid → Partially Refunded → Refunded
 | BB-DEC-020 | Gate 4 policies and data rules | Closed | Password min 8/no forced rotation; Owner temp password + forced first-login change; 8-hour idle timeout; Owner MFA deferred; Manager menu edit; remake/Claimed permissions; negative stock block; whole units; free-text reasons; refund rounding rule; first name required; English UI; Net Sales/Top 5 definitions; retention; backup storage; Vitest + Playwright approved (Gate 4 review 2026-12-24) |
 | BB-DEC-021 | Price baseline and optional Senior/PWD ID capture | Closed | Owner-provided prices confirmed current baseline; HotBrew names from printed board as instructed (2026-12-25). Optional `discounts.id_type` (`senior`/`pwd`) + `id_number`; discount works with or without them; never in audit logs, reports, CSV, or logs; no ID image (owner-approved 2026-12-25) |
 | BB-DEC-022 | Order input validation (ID number and first name) | Closed | Senior/PWD ID number optional; blank allowed; if entered, exactly 19-char `RR-PPMM-BBB-NNNNNNN` (2-4-3-7 digits with hyphens) for both Senior and PWD; invalid rejected clearly, no auto-strip/silent drop; DB check constraint. First name: required, max 100 chars, at least 2 letters, no digits, Unicode letters/spaces/period/hyphen/apostrophe only; invalid rejected clearly; DB check constraint. Confirmed 2026-12-27; ADR-009; implemented 2026-12-27 (migration `0004_validation_hardening` applied to dev; invalid dev rows deleted after explicit owner approval) |
+| BB-DEC-023 | Refund/remake time window | Closed | Refunds and remakes can only be recorded on the same Asia/Manila calendar day as the payment (`payments.marked_at`); applies to both remedies and all roles, no override; idempotent retries of already-recorded requests still succeed; marking an existing Pending remake Done is not blocked. Confirmed 2026-12-28; ADR-004 amendment |
 
 ### Remaining open items
 
@@ -262,13 +265,13 @@ Resolved 2026-12-26: "Red Velvet" is the correct spelling; Crush Oreo is still c
 | Gate 3 — Architecture and technology decisions | ✅ Complete — ADR-006 accepted 2026-12-23 |
 | Gate 4 — Data, security, and experience design | ✅ Complete — owner review 2026-12-24; decisions approved |
 | Gate 5 — Implementation planning | ✅ Complete — 9 slices + Slice 1 scope approved 2026-12-24; recorded in `docs/implementation-plan.md` 2026-12-25 |
-| Gate 6 — Implementation | 🔄 In progress — Slice 1 committed/pushed 2026-12-26; Slice 2 approved, committed/pushed 2026-12-26; Slice 3 (order creation and pricing) implemented, verified on dev, and committed/pushed 2026-12-26 (`b02707e`); Slice 4 (Senior/PWD discount and manual payment recording) implemented, verified on dev 2026-12-26, approved, committed/pushed 2026-12-27 (`6c6493f`); ADR-009 order input validation hardening committed/pushed 2026-12-27 (`39de4b2`; migration `0004_validation_hardening` applied to dev); Slice 5 (Barista queue and fulfillment statuses) implemented, verified on dev, approved, committed/pushed 2026-12-27 (`51501b2`); Slice 6 (refund and remake handling) implemented, verified on dev, approved, committed/pushed 2026-12-28 (`911438e`); Orders history page (BB-FR-010) implemented, verified on dev, approved, committed and pushed 2026-12-28; Slice 7 next |
+| Gate 6 — Implementation | 🔄 In progress — Slice 1 committed/pushed 2026-12-26; Slice 2 approved, committed/pushed 2026-12-26; Slice 3 (order creation and pricing) implemented, verified on dev, and committed/pushed 2026-12-26 (`b02707e`); Slice 4 (Senior/PWD discount and manual payment recording) implemented, verified on dev 2026-12-26, approved, committed/pushed 2026-12-27 (`6c6493f`); ADR-009 order input validation hardening committed/pushed 2026-12-27 (`39de4b2`; migration `0004_validation_hardening` applied to dev); Slice 5 (Barista queue and fulfillment statuses) implemented, verified on dev, approved, committed/pushed 2026-12-27 (`51501b2`); Slice 6 (refund and remake handling) implemented, verified on dev, approved, committed/pushed 2026-12-28 (`911438e`); Orders history page (BB-FR-010) implemented, verified on dev, approved, committed and pushed 2026-12-28; same-day refund/remake window (BR-REF-013) implemented, verified on dev, approved, committed and pushed 2026-12-28; Slice 7 next |
 | Gate 7 — Verification | ⬜ Not started |
 | Gate 8 — Deployment and operation | ⬜ Not started |
 
 ## 10. Approval rules
 
-- Development setup is complete (own Git repo, dev Supabase project, `.env.local`); Slices 1–6, ADR-009 validation hardening, and the Orders history page (BB-FR-010) are implemented and verified on dev (2026-12-28). The production Supabase project and backup restore procedure remain deferred until before go-live (Gate 8).
+- Development setup is complete (own Git repo, dev Supabase project, `.env.local`); Slices 1–6, ADR-009 validation hardening, the Orders history page (BB-FR-010), and the same-day refund/remake window are implemented and verified on dev (2026-12-28). The production Supabase project and backup restore procedure remain deferred until before go-live (Gate 8).
 - Follow the stack and hosting decision in ADR-006; do not assume a different stack, payment gateway, roles, or inventory rules.
 - Do not run production migrations, process real payments, reset business data, or deploy publicly without explicit approval and a recovery plan.
 - Update this plan when the owner approves a meaningful scope or design change. Record significant decisions as ADRs.

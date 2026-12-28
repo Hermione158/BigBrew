@@ -1,7 +1,7 @@
 # BigBrew — Implementation Plan (Gate 5)
 
-- **Status:** Approved in conversation 2026-12-24; recorded 2026-12-25; order input validation rules confirmed 2026-12-27 (ADR-009); Orders history page (BB-FR-010) approved addition 2026-12-28
-- **Version:** 1.3
+- **Status:** Approved in conversation 2026-12-24; recorded 2026-12-25; order input validation rules confirmed 2026-12-27 (ADR-009); Orders history page (BB-FR-010) approved addition 2026-12-28; same-day refund/remake window approved 2026-12-28 (ADR-004 amendment)
+- **Version:** 1.4
 - **Last updated:** 2026-12-28
 - **Owner:** Project owner
 - **Related:** `docs/PLAN.md`, `docs/PROGRESS.md`, `docs/TODO.md`, `docs/decisions/ADR-006`, `docs/decisions/ADR-007`, `docs/decisions/ADR-009`, `docs/specifications/*`
@@ -219,18 +219,19 @@ Notes:
 
 ### Slice 6 — Refund and remake handling
 
-**User outcome:** From any order (including Claimed), a Cashier/Manager/Owner can record a **remake** (default remedy, no money moves, appears Pending on the barista queue until Barista/Owner marks Done). A **cash refund** is exceptional and only Manager/Owner can approve. Refunds are per drink, never exceed ordered quantity or payable, and a completed full refund returns exactly the original payable.
+**User outcome:** From any order paid on the same Asia/Manila day (including Claimed), a Cashier/Manager/Owner can record a **remake** (default remedy, no money moves, appears Pending on the barista queue until Barista/Owner marks Done). A **cash refund** is exceptional and only Manager/Owner can approve. Refunds are per drink, never exceed ordered quantity or payable, and a completed full refund returns exactly the original payable. After the payment day, the order screen shows the closed-window message instead of the Refund / remake controls.
 
 **Scope:**
 
 - Migration: `refunds`, `refund_lines`, `remakes`, enums, checks, indexes per `data-model.md` §6.4. RLS lockdown.
 - Remake action (record: Cashier/Manager/Owner): per `order_item`, quantity `1..ordered quantity` per task (no cumulative cap), required reason, idempotency key; status `pending`, no money rows, no stock deduction. Mark Done (Barista/Owner): `pending → done` sets `completed_by/at`; one-way; conditional update. Pending remakes appear in barista queue even after order is Claimed.
 - Refund action (approve: Manager/Owner only): requires existing payment, reason, cash only, idempotency key; lock order + item rows in transaction; re-check cumulative refunded quantity per item ≤ ordered quantity and cumulative refunds ≤ payable.
+- Same-day remedy window (BR-REF-013, added 2026-12-28): both `recordRemake` and `approveRefund` reject when `payments.marked_at` is not on today's Asia/Manila date, with `Refunds and remakes are only allowed on the day the order was paid (Asia/Manila).`; no rows or audit are written. Idempotent retries check the existing idempotency key first; `completeRemake` is not blocked. The order screen hides the Refund / remake controls and shows the same message.
 - Refund amount rule: partial = truncated discounted unit price × quantity; the refund that completes a full refund sets the order's total refunds equal to `payable_centavos` (`amount = payable − already refunded`), remainder above truncated line amounts placed on the last `refund_lines.amount_centavos` row of that refund. Worst-case remainder can exceed ₱1 for multi-drink orders.
 - Derived money state: Unpaid / Paid / Partially Refunded / Refunded computed from payments + refunds; never stored on `orders`, never changes `fulfillment_status`. Fully refunded → excluded from barista queue and cannot be marked Claimed (update Slice 5 queries/rules). Partially refunded → refunded drinks marked; remaining drinks still move through preparation.
 - UI: Refund/remake sheet with Remake recommended, Cash refund exceptional, server-calculated preview, confirmation, remaining refundable units; order detail shows e.g. `Claimed · Partially Refunded`. Audit every refund, refund approval, remake record/complete.
 
-**Affected tables:** `refunds`, `refund_lines`, `remakes`, `orders` (read/lock), `order_items` (read/lock), `payments` (existence check), `audit_logs`.
+**Affected tables:** `refunds`, `refund_lines`, `remakes`, `orders` (read/lock), `order_items` (read/lock), `payments` (existence and `marked_at` check), `audit_logs`.
 
 **Acceptance criteria:**
 
@@ -241,10 +242,11 @@ Notes:
 - **IP6-05:** Concurrent refunds where only one fits → exactly one succeeds under row locking; the other is rejected cleanly; duplicate idempotency key returns one refund. *(REF-06/07)*
 - **IP6-06:** Remake record creates a Pending task visible to the Barista even for a Claimed order and moves no money or stock; quantity per task `1..ordered qty` with no cumulative cap; record roles Cashier/Manager/Owner; Done roles Barista/Owner only; `pending → done` one-way. *(REM-01; AC-PAY-005/012/014; AUTH-010)*
 - **IP6-07:** Fully refunded order leaves the barista queue and cannot be marked Claimed; partially refunded order shows refunded drinks and remaining drinks keep moving.
+- **IP6-08:** Refund and remake succeed on the Asia/Manila payment day and are rejected with no rows/audit once that day ends; retrying an already-recorded request next day still returns the recorded result; marking a Pending remake Done after midnight still succeeds; the order screen shows the closed-window message and no Refund / remake buttons. *(BR-REF-013; AC-PAY-020/021; REF-08)*
 
-**Security checks:** role checks on record/approve/done; state checks (payment required, idempotency, caps); row locks (`FOR UPDATE`) and DB checks; audit in same transaction; no secrets; Senior/PWD ID number never copied into refund/remake/audit rows; RLS lockdown.
+**Security checks:** role checks on record/approve/done; state checks (payment required, payment-day window, idempotency, caps); row locks (`FOR UPDATE`) and DB checks; audit in same transaction; no secrets; Senior/PWD ID number never copied into refund/remake/audit rows; RLS lockdown.
 
-**Tests:** unit — refund allocation math (partial, completing, remainder, multi-drink) and remake cap validation; integration — row-lock concurrency, caps, GCash→cash method, claimed-order refund, duplicates, audit, permission denials, queue exclusion; E2E — record remake → barista marks Done; Manager partial refund then full refund.
+**Tests:** unit — refund allocation math (partial, completing, remainder, multi-drink), remake cap validation, and Manila same-day helper; integration — row-lock concurrency, caps, GCash→cash method, claimed-order refund, duplicate/old-day rejections, audit, permission denials, queue exclusion; E2E — record remake → barista marks Done; Manager partial refund then full refund; closed window after backdating `marked_at`.
 
 ---
 

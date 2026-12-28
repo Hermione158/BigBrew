@@ -1,7 +1,7 @@
 # Test Strategy — Money, Refunds, Inventory, Permissions, and Failure Paths
 
-- **Status:** Reviewed — Gate 4 owner review complete 2026-12-24; optional Senior/PWD ID capture approved 2026-12-25; Senior/PWD ID number format and customer first-name validation confirmed and implemented 2026-12-27; orders history tests (BB-FR-010) added 2026-12-28; tests exist for Slices 1–6, ADR-009 validation hardening, and Orders history (see `docs/PROGRESS.md`)
-- **Version:** 0.5
+- **Status:** Reviewed — Gate 4 owner review complete 2026-12-24; optional Senior/PWD ID capture approved 2026-12-25; Senior/PWD ID number format and customer first-name validation confirmed and implemented 2026-12-27; orders history tests (BB-FR-010) and same-day refund/remake window tests added 2026-12-28; tests exist for Slices 1–6, ADR-009 validation hardening, Orders history, and the remedy window (see `docs/PROGRESS.md`)
+- **Version:** 0.6
 - **Last updated:** 2026-12-28
 - **Owner/reviewer:** Project owner
 - **Related requirements:** BB-FR-001..005, 007, 009..012, 014..019; BB-NFR-001..010
@@ -80,6 +80,7 @@ Tooling is approved (Vitest + Playwright) but not installed yet; installation st
 - **REF-06:** Two concurrent refunds where only one fits within quantity/payable → exactly one succeeds under row locking; the other is rejected cleanly.
 - **REF-07:** Duplicate refund submit with same idempotency key → one refund; different key but invalid cap → rejected.
 - **REM-01:** Record remake → no payment/refund row, Pending remake task appears in barista queue even if order is Claimed; Barista/Owner marks Done; Manager/Cashier cannot mark Done; stock unchanged automatically. Per-task quantity cap is `1..ordered quantity`; a second remake beyond the ordered quantity is allowed (no cumulative cap); Cashier/Manager/Owner can record.
+- **REF-08 (BR-REF-013):** Refund and remake on the payment day in Asia/Manila succeed; once the Manila payment day has ended, new refund/remake calls are rejected with the closed-window message and write no refund/remake/audit rows; same-idempotency-key retries of already-recorded same-day requests still return the recorded result; completing an existing Pending remake after midnight still succeeds; the order screen shows the message and no Refund / remake buttons. Unit tests cover the UTC+8 day boundary.
 
 ### 5.3 Permissions and sessions
 
@@ -142,6 +143,8 @@ Resolved on 2026-12-25: owner-provided prices confirmed as the current baseline 
 Resolved on 2026-12-27: Senior/PWD ID number must be blank or exactly `RR-PPMM-BBB-NNNNNNN` (2-4-3-7 digits, 19 characters, hyphens at fixed positions) for both Senior and PWD; first name must be at least 2 letters, no digits, max 100 characters, with Unicode letters/spaces/period/hyphen/apostrophe allowed. Tests must cover valid, invalid, and blank cases at unit, integration (including DB check constraints), and E2E levels; existing fixtures using `TEST-ID-...` must move to synthetic valid-format IDs (ADR-009).
 
 Resolved on 2026-12-28: Orders history (BB-FR-010) is paid-only with Today default, inclusive date range + first-name search, newest first, `take_order` roles only; covered by unit (`order-history.test.ts`), integration (`orders.test.ts` BB-FR-010), and E2E (`orders.spec.ts` history flow + Barista denial).
+
+Resolved on 2026-12-28: Refunds and remakes are only recorded on the same Asia/Manila day as the payment (`payments.marked_at`), for all roles, with no override; covered by unit (`order-history.test.ts`), integration (`orders.test.ts` BR-REF-013), and E2E (`orders.spec.ts` closed-window flow).
 
 ## 8. Learning note
 

@@ -39,7 +39,11 @@ import {
   getPendingRemakes,
   getQueueOrders,
 } from '@/lib/ordering/orders';
-import type { CreateOrderInput, OrderItemInput } from '@/lib/ordering/shared';
+import {
+  REMEDY_WINDOW_ERROR,
+  type CreateOrderInput,
+  type OrderItemInput,
+} from '@/lib/ordering/shared';
 
 const mockAuth = vi.hoisted(() => ({ user: null as { id: string } | null }));
 const auditControl = vi.hoisted(() => ({ failNext: false }));
@@ -1737,6 +1741,122 @@ describe.skipIf(!hasEnv)('order creation and pricing on the development Supabase
     expect(JSON.stringify(remakeAudits.map((audit) => [audit.beforeData, audit.afterData]))).not.toMatch(
       /centavos|payable|id_number/i,
     );
+  });
+
+  it('BR-REF-013: refunds and remakes are only recorded on the payment day in Asia/Manila', async () => {
+    asActor(cashierId);
+    const placed = await createOrder(
+      orderPayload({ customerFirstName: 'Same Day Guest', items: [await tempItem({ quantity: 2 })] }),
+    );
+    const orderId = placed.orderId!;
+    await markOrderPaid({ orderId, method: 'cash' });
+    const itemId = (await getOrderDetail(orderId))!.items[0].id;
+    const oldPaymentDay = new Date(Date.now() - 2 * 24 * 60 * 60 * 1000);
+
+    await db.update(payments).set({ markedAt: oldPaymentDay }).where(eq(payments.orderId, orderId));
+
+    // An old paid order cannot get a new refund or remake, and nothing is written or audited.
+    asActor(managerId);
+    expect(
+      (
+        await approveRefund({
+          idempotencyKey: randomUUID(),
+          orderId,
+          orderItemId: itemId,
+          quantity: 1,
+          reason: 'Two days later',
+        })
+      ).error,
+    ).toBe(REMEDY_WINDOW_ERROR);
+    asActor(cashierId);
+    expect(
+      (
+        await recordRemake({
+          idempotencyKey: randomUUID(),
+          orderItemId: itemId,
+          quantity: 1,
+          reason: 'Two days later',
+        })
+      ).error,
+    ).toBe(REMEDY_WINDOW_ERROR);
+    expect(await db.select().from(refunds).where(eq(refunds.orderId, orderId))).toHaveLength(0);
+    expect(await db.select().from(remakes).where(eq(remakes.orderItemId, itemId))).toHaveLength(0);
+    expect(
+      (await auditRowsForOrder(orderId)).filter(
+        (audit) =>
+          audit.action === 'order.refund_approved' || audit.action === 'order.remake_recorded',
+      ),
+    ).toHaveLength(0);
+
+    // Same payment day still allows both; retrying an already-recorded request next day stays idempotent.
+    await db.update(payments).set({ markedAt: new Date() }).where(eq(payments.orderId, orderId));
+    const refundKey = randomUUID();
+    asActor(managerId);
+    expect(
+      (
+        await approveRefund({
+          idempotencyKey: refundKey,
+          orderId,
+          orderItemId: itemId,
+          quantity: 1,
+          reason: 'Same day',
+        })
+      ).success,
+    ).toBe('Partial refund recorded. Cash refunded.');
+    asActor(cashierId);
+    const remakeKey = randomUUID();
+    expect(
+      (
+        await recordRemake({
+          idempotencyKey: remakeKey,
+          orderItemId: itemId,
+          quantity: 1,
+          reason: 'Same day',
+        })
+      ).success,
+    ).toBe('Remake recorded. It is now Pending on the barista queue.');
+
+    await db.update(payments).set({ markedAt: oldPaymentDay }).where(eq(payments.orderId, orderId));
+    asActor(managerId);
+    expect(
+      await approveRefund({
+        idempotencyKey: refundKey,
+        orderId,
+        orderItemId: itemId,
+        quantity: 1,
+        reason: 'Same day',
+      }),
+    ).toMatchObject({ success: 'Refund already recorded.', orderId });
+    expect(
+      (
+        await approveRefund({
+          idempotencyKey: randomUUID(),
+          orderId,
+          orderItemId: itemId,
+          quantity: 1,
+          reason: 'Next day',
+        })
+      ).error,
+    ).toBe(REMEDY_WINDOW_ERROR);
+    asActor(cashierId);
+    expect(
+      await recordRemake({
+        idempotencyKey: remakeKey,
+        orderItemId: itemId,
+        quantity: 1,
+        reason: 'Same day',
+      }),
+    ).toMatchObject({ success: 'Remake already recorded.', orderId });
+    expect(
+      (
+        await recordRemake({
+          idempotencyKey: randomUUID(),
+          orderItemId: itemId,
+          quantity: 1,
+          reason: 'Next day',
+        })
+      ).error,
+    ).toBe(REMEDY_WINDOW_ERROR);
   });
 
   it('BB-FR-010: Orders history lists paid orders only with Manila day filtering and first-name search, without ID data', async () => {

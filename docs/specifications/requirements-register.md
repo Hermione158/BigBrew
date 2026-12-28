@@ -1,6 +1,6 @@
 # BigBrew — Requirements Register
 
-- **Status:** Baseline v1 — owner-confirmed 2026-12-22; Gate 2 updates approved 2026-12-23; Gate 4 outputs reviewed and decisions approved 2026-12-24; price confirmation and optional Senior/PWD ID capture 2026-12-25; Senior/PWD ID number format and customer first-name validation confirmed 2026-12-27; orders history (BB-FR-010) paid-only scope and filters confirmed 2026-12-28; a few operational details still open
+- **Status:** Baseline v1 — owner-confirmed 2026-12-22; Gate 2 updates approved 2026-12-23; Gate 4 outputs reviewed and decisions approved 2026-12-24; price confirmation and optional Senior/PWD ID capture 2026-12-25; Senior/PWD ID number format and customer first-name validation confirmed 2026-12-27; orders history (BB-FR-010) paid-only scope and filters and same-day refund/remake window confirmed 2026-12-28; a few operational details still open
 - **Last updated:** 2026-12-28
 
 Statuses: `Approved`, `Under Review`, `Proposed`, `Deferred`, `Out of scope`. Use these IDs consistently in specifications, acceptance criteria, tests, and ADRs.
@@ -23,7 +23,7 @@ Statuses: `Approved`, `Under Review`, `Proposed`, `Deferred`, `Out of scope`. Us
 | BB-FR-012 | User accounts and role-based permissions: Owner, Manager, Cashier, Barista | Approved | Given a barista account, when accessing sales reports, then the server denies the request. |
 | BB-FR-013 | Customer-facing online ordering | Out of scope | Not in v1. |
 | BB-FR-014 | Senior/PWD 20% discount on the whole order, including add-ons | Approved | Given a valid Senior/PWD ID, when the cashier applies the discount, then 20% is deducted from the whole order and the discount is audited; blank ID number still allows the discount, and an entered ID number must match the exact `RR-PPMM-BBB-NNNNNNN` format. |
-| BB-FR-015 | Refund and remake: per drink; remake default; cash refund exceptional; remake task Pending → Done on barista queue; refunds after Claimed allowed with Manager/Owner approval | Approved | Given a wrong flavor, when the cashier records a remake, then no money moves and a Pending remake task is shown to the barista. |
+| BB-FR-015 | Refund and remake: per drink; remake default; cash refund exceptional; remake task Pending → Done on barista queue; refunds after Claimed allowed with Manager/Owner approval; refunds and remakes only on the same Asia/Manila payment day | Approved | Given a wrong flavor on the payment day, when the cashier records a remake, then no money moves and a Pending remake task is shown to the barista. After the payment day, refunds and remakes are rejected and no rows are written. |
 | BB-FR-016 | Fulfillment status: Placed → Paid → Preparing → Ready → Claimed; Cancelled (before payment). Money/refund state is derived separately: Unpaid, Paid, Partially Refunded, Refunded | Approved | Given a paid order, when the barista marks Ready, then the cashier can mark Claimed. A full refund does not overwrite fulfillment history. |
 | BB-FR-017 | Barista queue on the barista's own phone | Approved | Given a paid order or a Pending remake task, then it appears in the barista queue; the Barista or Owner can mark Preparing/Ready and remake Done. |
 | BB-FR-018 | CSV export and print/PDF for reports | Approved | Given a report, when exported, then a CSV file is produced with the same values. |

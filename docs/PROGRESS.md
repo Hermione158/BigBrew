@@ -1,13 +1,39 @@
 # BigBrew — Progress and Session Handoff
 
 - **Last updated:** 2026-12-28
-- **Overall status:** Gates 0–5 complete. Gate 6 in progress — **Slice 1 (authentication, roles, staff accounts)** committed/pushed 2026-12-26 (`29d56ff`); **Slice 2 (menu catalog and menu/price management)** approved, committed/pushed 2026-12-26 (`30928e0`); **Slice 3 (order creation and pricing)** approved, committed/pushed 2026-12-26 (`b02707e`); **Slice 4 (Senior/PWD discount and manual payment recording)** implemented and verified on the dev Supabase project 2026-12-26, approved and committed/pushed 2026-12-27 (`6c6493f`); **ADR-009 order input validation hardening** implemented, verified, committed/pushed 2026-12-27 (`39de4b2`); **Slice 5 (Barista queue and fulfillment statuses)** implemented, verified, approved, committed/pushed 2026-12-27 (`51501b2`); **Slice 6 (Refund and remake handling)** implemented, verified on the dev Supabase project, approved, committed/pushed 2026-12-28 (`911438e`); **Orders history page (BB-FR-010)** implemented, verified on the dev Supabase project, approved, committed and pushed 2026-12-28.
+- **Overall status:** Gates 0–5 complete. Gate 6 in progress — **Slice 1 (authentication, roles, staff accounts)** committed/pushed 2026-12-26 (`29d56ff`); **Slice 2 (menu catalog and menu/price management)** approved, committed/pushed 2026-12-26 (`30928e0`); **Slice 3 (order creation and pricing)** approved, committed/pushed 2026-12-26 (`b02707e`); **Slice 4 (Senior/PWD discount and manual payment recording)** implemented and verified on the dev Supabase project 2026-12-26, approved and committed/pushed 2026-12-27 (`6c6493f`); **ADR-009 order input validation hardening** implemented, verified, committed/pushed 2026-12-27 (`39de4b2`); **Slice 5 (Barista queue and fulfillment statuses)** implemented, verified, approved, committed/pushed 2026-12-27 (`51501b2`); **Slice 6 (Refund and remake handling)** implemented, verified on the dev Supabase project, approved, committed/pushed 2026-12-28 (`911438e`); **Orders history page (BB-FR-010)** implemented, verified on the dev Supabase project, approved, committed and pushed 2026-12-28; **same-day refund/remake window (BR-REF-013)** implemented, verified on the dev Supabase project, approved, committed and pushed 2026-12-28.
 - **Current SDLC phase:** Gate 6 — Implementation
-- **Current task:** Orders history page (BB-FR-010) approved, committed and pushed 2026-12-28; next is Slice 7 — Ingredient inventory, stock movements, low stock, stock log.
+- **Current task:** Same-day refund/remake window (BR-REF-013) approved, committed and pushed 2026-12-28; next is Slice 7 — Ingredient inventory, stock movements, low stock, stock log.
 
 > This is a concise handoff, not a conversation transcript. Update it after every meaningful session. Never invent completed work or test results.
 
-## 0. Completed this session (2026-12-28) — Orders history page (BB-FR-010)
+## 0. Completed this session (2026-12-28) — Same-day refund/remake window (BR-REF-013)
+
+### What exists now
+
+- **Rule (owner-approved 2026-12-28; ADR-004 amendment; BR-REF-013):** refunds and remakes can only be recorded on the same Asia/Manila calendar day as the payment (`payments.marked_at`, fixed UTC+8, no DST). Applies to both remedies and all roles, with no override. Rejections write no refund, refund line, remake, or audit row. Idempotent retries of already-recorded requests return the recorded result even after midnight; a Pending remake recorded on the payment day can still be marked Done after midnight.
+- **Shared helper/constant (`src/lib/ordering/order-history.ts`, `src/lib/ordering/shared.ts`):** `isSameManilaDay(instant, now = new Date())` reuses `todayInManila`; `REMEDY_WINDOW_ERROR = 'Refunds and remakes are only allowed on the day the order was paid (Asia/Manila).'`.
+- **Server actions (`src/app/(app)/orders/refund-actions.ts`):** `recordRemake` and `approveRefund` now select `payments.markedAt` and return `REMEDY_WINDOW_ERROR` when it is not the same Manila day as today. The check runs after the paid-order check and before any allocation/insert/audit; the idempotency lookup stays first so retries work across midnight. `completeRemake` is unchanged.
+- **Order detail UI (`src/app/(app)/orders/[id]/page.tsx`, `order-refund-remake.tsx`):** computes `remedyOpen = isSameManilaDay(order.payment.markedAt)` and passes it to `OrderRefundRemake`; when closed, the Refund / remake section shows the message instead of the drink list and remedy buttons. Order details/payment/refund/remake history remain visible.
+- **Tests:** `tests/unit/order-history.test.ts` adds a Manila same-day boundary test (7 tests total); `tests/integration/orders.test.ts` adds BR-REF-013 (old payment day rejects refund and remake with no rows/audit; same payment day still allows both; same-key retries after midnight still return the recorded result; new requests next day rejected); `tests/e2e/orders.spec.ts` adds a closed-window test (backdated `payments.marked_at`; Cashier and Manager see the message and no Refund / remake buttons).
+
+### Verified this session — exact commands / results
+
+- `npm run typecheck` — pass.
+- `npm run lint` — pass.
+- `npm run build` — pass (`/orders/[id]` route compiled; no route change).
+- `npx vitest run tests/unit/order-history.test.ts` — **7 passed** (was 6).
+- `npx vitest run tests/integration/orders.test.ts -t "BR-REF-013"` — **1 passed** (18 skipped; run before the test title was corrected from BR-REF-011 to BR-REF-013).
+- `npx vitest run tests/integration/orders.test.ts` — **19 passed** (136.15s; includes BR-REF-013 after the title fix).
+- E2E against production build on port 3100: `$env:PLAYWRIGHT_BASE_URL='http://localhost:3100'; npx playwright test tests/e2e/orders.spec.ts` — **9 passed** (2.5m). Server stopped afterward. `tests/e2e/auth.spec.ts` and `tests/e2e/menu.spec.ts` not rerun.
+
+### Not done / pending
+
+- No database migration and no new dependency.
+- The 2 pre-existing cosmetic edits (`scripts/migrate.ts`, `src/lib/ordering/pricing.ts`) remain unstaged in the working tree.
+- Slice 7+ and production setup not started.
+
+## 0.1 Historical record (2026-12-28) — Orders history page (BB-FR-010)
 
 ### What exists now
 
@@ -32,7 +58,7 @@
 - Orders history page (BB-FR-010) approved, committed and pushed 2026-12-28. No pagination in v1 (approved; risk noted for very large ranges).
 - The 2 pre-existing cosmetic edits (`scripts/migrate.ts`, `src/lib/ordering/pricing.ts`) remain unstaged in the working tree.
 
-## 0.1 Completed this session (2026-12-28) — Slice 6: Refund and remake handling
+## 0.2 Historical record (2026-12-28) — Slice 6: Refund and remake handling
 
 ### What exists now
 
@@ -84,7 +110,7 @@
 - Working tree still contains the 2 pre-existing cosmetic edits in `scripts/migrate.ts` and `src/lib/ordering/pricing.ts`, left untouched and unstaged.
 - Slice 7+ and production setup not started.
 
-## 0.2 Historical record (2026-12-27) — Slice 5: Barista queue and fulfillment statuses
+## 0.3 Historical record (2026-12-27) — Slice 5: Barista queue and fulfillment statuses
 
 ### What exists now
 
@@ -124,7 +150,7 @@
 - Slice 5 approved, committed and pushed 2026-12-27 as `51501b2` (docs status commit follows).
 - Slice 6 refunds/remakes (including excluding fully refunded orders from queue and blocking claim), later slices, and production setup not started.
 
-## 0.3 Historical record (2026-12-27) — ADR-009 order input validation hardening
+## 0.4 Historical record (2026-12-27) — ADR-009 order input validation hardening
 
 ### What exists now
 
@@ -158,13 +184,13 @@
 - Slice 5 (Barista queue and fulfillment statuses) and later slices not started.
 - Owner manual phone check of the new helpers/keyboard remains optional/recommended.
 
-## 0.4 Historical record (2026-12-26) — Slice 4: Senior/PWD discount and manual payment recording
+## 0.5 Historical record (2026-12-26) — Slice 4: Senior/PWD discount and manual payment recording
 
 > Historical record of Slice 4 implementation.
 
-## 0.5 Historical record (2026-12-27, docs-only before implementation) — validation rules confirmed and documented
+## 0.6 Historical record (2026-12-27, docs-only before implementation) — validation rules confirmed and documented
 
-- Owner confirmed the Senior/PWD ID number format (optional; blank allowed; else exact 19-char `RR-PPMM-BBB-NNNNNNN` for both Senior and PWD) and first-name rules (required, max 100, at least 2 letters, no digits, Unicode letters/spaces/period/hyphen/apostrophe only), with server + DB checks and clear errors. Recorded in ADR-009, ADR-004 amendment, PLAN, implementation-plan, specs, TODO. Implementation completed in §0.3 above.
+- Owner confirmed the Senior/PWD ID number format (optional; blank allowed; else exact 19-char `RR-PPMM-BBB-NNNNNNN` for both Senior and PWD) and first-name rules (required, max 100, at least 2 letters, no digits, Unicode letters/spaces/period/hyphen/apostrophe only), with server + DB checks and clear errors. Recorded in ADR-009, ADR-004 amendment, PLAN, implementation-plan, specs, TODO. Implementation completed in §0.4 above.
 
 ### What exists now
 
@@ -236,7 +262,7 @@
 | Discount | Senior/PWD 20% on whole order incl. add-ons; Cashier/Manager/Owner applies after ID check; optional `discounts.id_type`/`id_number` stored only on `discounts`; never in audit logs/reports/CSV/logs; no ID image; blank ID still applies; if entered, ID number must be exactly 19-character `RR-PPMM-BBB-NNNNNNN` (2-4-3-7 digits with hyphens) for both Senior and PWD; invalid rejected clearly, no silent drop/auto-strip; server + DB check constraint implemented 2026-12-27 (owner-confirmed 2026-12-27); no stacking |
 | Money | Integer centavos; discount first, then truncate final total; store exact_total, payable, rounding_adjustment; discount = `floor(subtotal × 2000 / 10000)` (fractional discount centavo dropped) |
 | Order state | Fulfillment: Placed → Paid → Preparing → Ready → Claimed; Cancelled before payment. Money/refund state separate and derived: Unpaid, Paid, Partially Refunded, Refunded |
-| Refund/remake | Per drink (unit); partial refund = truncated discounted drink price; final refund completing full refund = `payable − already refunded`, remainder on last refund line (can exceed ₱1); cash only; after Claimed needs Manager/Owner; remake default remedy, `Pending → Done` by Barista/Owner; per-task qty `1..ordered qty`, no cumulative cap |
+| Refund/remake | Per drink (unit); partial refund = truncated discounted drink price; final refund completing full refund = `payable − already refunded`, remainder on last refund line (can exceed ₱1); cash only; after Claimed needs Manager/Owner; refunds and remakes only recorded on the same Asia/Manila day as payment (`payments.marked_at`), all roles, no override (owner-confirmed 2026-12-28; BR-REF-013; ADR-004 amendment); remake default remedy, `Pending → Done` by Barista/Owner; per-task qty `1..ordered qty`, no cumulative cap |
 | Accounts/session | Password min 8, no forced rotation; Owner temp password + forced first change; 8-hour idle timeout + sign out at shift end; no public signup; Owner MFA deferred |
 | Inventory | Ingredient-level manual movements; whole integer units; negative stock blocked; free-text reasons (required except Stock In); no fixed count schedule; no auto-deduct; no cost tracking |
 | Reports | Sales summary, Top 5 in selected period, peak times, top category, low/out of stock, stock log; CSV/print; **no profit**; **Net Sales = Gross Sales − Discounts − Truncation − Refunds** |
@@ -246,9 +272,9 @@
 
 ## 2. Repository and implementation state
 
-- **Git:** repository `C:\Users\micha\Downloads\BigBrew_Project` (own repo, `main`), Orders history (BB-FR-010) committed/pushed 2026-12-28; Slice 6 feature commit `911438e` (committed/pushed 2026-12-28); Slice 5 `51501b2` (2026-12-27); validation hardening `39de4b2`; Slice 4 `6c6493f`; Slice 3 `b02707e`; Slice 2 `30928e0`; Slice 1 `29d56ff`; earlier `c2a732f`, `7a05a17`, `6140cb5`.
-- **Working tree:** only the 2 pre-existing cosmetic edits remain uncommitted and unstaged (`scripts/migrate.ts` trailing space, `src/lib/ordering/pricing.ts` removed blank line), preserved untouched. All Orders history (BB-FR-010) code, tests, and docs were committed/pushed 2026-12-28. Slice 6 code/docs/migration (`drizzle/0005_refunds_remakes.sql` etc.) committed/pushed as `911438e`. `.env.local` is ignored and was never staged.
-- **Docs status update:** Slice 6 approved, committed/pushed 2026-12-28 (`911438e`). Orders history (BB-FR-010) approved, committed/pushed 2026-12-28. Slice 7 next.
+- **Git:** repository `C:\Users\micha\Downloads\BigBrew_Project` (own repo, `main`), same-day refund/remake window (BR-REF-013) committed/pushed 2026-12-28; Orders history (BB-FR-010) committed/pushed 2026-12-28 (`987d382`); Slice 6 feature commit `911438e` (committed/pushed 2026-12-28); Slice 5 `51501b2` (2026-12-27); validation hardening `39de4b2`; Slice 4 `6c6493f`; Slice 3 `b02707e`; Slice 2 `30928e0`; Slice 1 `29d56ff`; earlier `c2a732f`, `7a05a17`, `6140cb5`.
+- **Working tree:** only the 2 pre-existing cosmetic edits remain uncommitted and unstaged (`scripts/migrate.ts` trailing space, `src/lib/ordering/pricing.ts` removed blank line), preserved untouched. All same-day refund/remake window code, tests, and docs were committed/pushed 2026-12-28. Orders history (BB-FR-010) code/docs committed/pushed as `987d382`. Slice 6 code/docs/migration (`drizzle/0005_refunds_remakes.sql` etc.) committed/pushed as `911438e`. `.env.local` is ignored and was never staged.
+- **Docs status update:** Slice 6 approved, committed/pushed 2026-12-28 (`911438e`). Orders history (BB-FR-010) approved, committed/pushed 2026-12-28 (`987d382`). Same-day refund/remake window (BR-REF-013) approved, committed/pushed 2026-12-28. Slice 7 next.
 - **Local env names:** `NEXT_PUBLIC_SUPABASE_URL`, `NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY`, `SUPABASE_SECRET_KEY`, `DATABASE_URL` (transaction pooler 6543 + `?sslmode=require`). No secrets are recorded in docs.
 - **Development Supabase project:** created 2026-12-25 (`bigbrew-dev`), public signup disabled, automatic RLS/table grants off, Data API on but blocked for app tables via grants + RLS. Migrations `0000` + `0001` + `0002` + `0003_discounts_payments` + `0004_validation_hardening` + `0005_refunds_remakes` applied; menu seeded; real dev Owner seeded by owner (owner-reported, not re-checked here). Existing invalid dev rows were inspected and deleted with explicit owner approval before migration `0004`.
 - **Production Supabase project:** not created (deferred).
@@ -256,6 +282,12 @@
 - **Test tooling:** installed; browser binaries on this machine only. No CI.
 
 ## 3. Documentation changed
+
+### 2026-12-28 (same-day refund/remake window BR-REF-013 implemented)
+
+- `docs/PLAN.md`, `docs/PROGRESS.md`, `docs/TODO.md`, `docs/decisions/004-money-and-refund-rules.md` (2026-12-28 amendment), `docs/implementation-plan.md`, and the specifications `payments-discounts-refunds.md`, `ux-flows.md`, `test-strategy.md`, `requirements-register.md` — record the approved same-day rule, tests, and completed status.
+- Code changed: `src/lib/ordering/order-history.ts`, `src/lib/ordering/shared.ts`, `src/app/(app)/orders/refund-actions.ts`, `src/app/(app)/orders/[id]/page.tsx`, `src/app/(app)/orders/[id]/order-refund-remake.tsx`, `tests/unit/order-history.test.ts`, `tests/integration/orders.test.ts`, `tests/e2e/orders.spec.ts`.
+- No migration, no new dependency.
 
 ### 2026-12-28 (Orders history BB-FR-010 implemented)
 
@@ -289,8 +321,8 @@
 
 ## 4. Tests and verification status (cumulative)
 
-- Typecheck, lint, build, unit + integration tests pass on dev (targeted unit/integration runs; full parallel `npm test` and some full integration-file runs hit dev-Supabase 10s `beforeAll` `seedMenu` hook timeouts — see §0 "Verified"; no assertion failed). E2E orders — 8 passed against production build on port 3100 (2026-12-28). E2E menu/auth were not rerun this session.
-- Security controls implemented/tested on dev: RLS + revoked grants + Data API block on all 15 app tables (adds `refunds`, `refund_lines`, `remakes`), active-profile gating, idle signed cookie, generic sign-in errors, server-side permission + state checks on menu/order/discount/payment/queue-status/refund/remake actions and `/orders` (`take_order` only), audit rows for menu changes, order creation, cancellation, discount, payment, fulfillment status, refund, and remake changes without secrets/ID numbers, audit-failure rollback, unique order payment/discount/refund/remake idempotency keys, refund/remake row locking and state checks, last-Owner guard, Auth bans on deactivate, secure production cookies, secret scan clean (Slice 1); ADR-009 validation server + DB check constraints and clear UI errors (2026-12-27); Slice 5 minimized queue projection and strict transitions (2026-12-27); Slice 6 true-remake no-money path, cash-only server-calculated refunds, role gates, derived money state, queue exclusion of fully refunded orders (2026-12-28); Orders history paid-only projection with Manila date bounds, escaped name search, and no ID/payment data (2026-12-28).
+- Typecheck, lint, build, and targeted unit/integration tests pass (2026-12-28: 7 unit tests in `order-history.test.ts`, 19 integration tests in `orders.test.ts`). Full parallel `npm test` was not rerun this session; earlier full runs hit dev-Supabase 10s `beforeAll` `seedMenu` hook timeouts — see §0 "Verified"; no assertion failed. E2E orders — 9 passed against production build on port 3100 (2026-12-28). E2E menu/auth were not rerun this session.
+- Security controls implemented/tested on dev: RLS + revoked grants + Data API block on all 15 app tables (adds `refunds`, `refund_lines`, `remakes`), active-profile gating, idle signed cookie, generic sign-in errors, server-side permission + state checks on menu/order/discount/payment/queue-status/refund/remake actions and `/orders` (`take_order` only), audit rows for menu changes, order creation, cancellation, discount, payment, fulfillment status, refund, and remake changes without secrets/ID numbers, audit-failure rollback, unique order payment/discount/refund/remake idempotency keys, refund/remake row locking and state checks, last-Owner guard, Auth bans on deactivate, secure production cookies, secret scan clean (Slice 1); ADR-009 validation server + DB check constraints and clear UI errors (2026-12-27); Slice 5 minimized queue projection and strict transitions (2026-12-27); Slice 6 true-remake no-money path, cash-only server-calculated refunds, role gates, derived money state, queue exclusion of fully refunded orders (2026-12-28); Orders history paid-only projection with Manila date bounds, escaped name search, and no ID/payment data (2026-12-28); same-day refund/remake window enforced on server for both actions and reflected in the order screen without writing on rejection (2026-12-28).
 - Not verified: real-device shop workflow; production Supabase/Vercel deployment; backup/restore drill; Owner MFA; report priority order; auth/menu E2E reruns after later nav changes; Slice 7+ not started.
 
 ## 5. Open questions and blockers
@@ -317,7 +349,8 @@ Immediate:
 - [x] Implement 2026-12-27 order input validation hardening and verify (server validation + DB check constraints `0004` + mobile UI + unit/integration/E2E tests). Committed/pushed 2026-12-27 (`39de4b2`).
 - [x] Slice 5 — Barista queue and fulfillment statuses implemented, verified, approved, committed/pushed 2026-12-27 (`51501b2`).
 - [x] Slice 6 — Refund and remake handling implemented, verified on dev, approved, committed/pushed 2026-12-28 (`911438e`; migration `0005_refunds_remakes` applied on dev).
-- [x] Orders history page (BB-FR-010) implemented and verified on dev 2026-12-28 (paid orders only, Today default, date range + first-name search); approved, committed and pushed 2026-12-28.
+- [x] Orders history page (BB-FR-010) implemented and verified on dev 2026-12-28 (paid orders only, Today default, date range + first-name search); approved, committed and pushed 2026-12-28 (`987d382`).
+- [x] Same-day refund/remake window (BR-REF-013) approved, implemented, verified on dev, committed and pushed 2026-12-28 (refunds and remakes only on the Asia/Manila payment day, both remedies, all roles; ADR-004 amendment).
 
 ## 6. Recommended next task
 
@@ -327,7 +360,7 @@ Immediate:
 
 ### Start here next session
 
-Read `AGENTS.md`, `docs/PLAN.md`, this file, and `docs/TODO.md`. Verify the working tree/commit state first — Slice 6 was committed/pushed 2026-12-28 as `911438e` (Slice 5 `51501b2`, validation hardening `39de4b2`, Slice 4 `6c6493f`) and the Orders history page (BB-FR-010) was approved, committed and pushed 2026-12-28; only the 2 pre-existing cosmetic edits (`scripts/migrate.ts`, `src/lib/ordering/pricing.ts`) remain unstaged. Migration `0005_refunds_remakes` was already applied to the **dev** DB only. Next: open `docs/implementation-plan.md` §5 Slice 7 (inventory) and its specs.
+Read `AGENTS.md`, `docs/PLAN.md`, this file, and `docs/TODO.md`. Verify the working tree/commit state first — same-day refund/remake window (BR-REF-013) was approved, committed and pushed 2026-12-28; the Orders history page (BB-FR-010) was committed/pushed 2026-12-28 as `987d382`; Slice 6 was committed/pushed 2026-12-28 as `911438e` (Slice 5 `51501b2`, validation hardening `39de4b2`, Slice 4 `6c6493f`); only the 2 pre-existing cosmetic edits (`scripts/migrate.ts`, `src/lib/ordering/pricing.ts`) remain unstaged. Migration `0005_refunds_remakes` was already applied to the **dev** DB only. Next: open `docs/implementation-plan.md` §5 Slice 7 (inventory) and its specs.
 
 ### Important context to preserve
 
@@ -338,7 +371,7 @@ Read `AGENTS.md`, `docs/PLAN.md`, this file, and `docs/TODO.md`. Verify the work
 - ID number mobile input uses `type="text"` / `inputMode="text"` so hyphens can be typed; helper shows `RR-PPMM-BBB-NNNNNNN` and inline errors never echo the value. Test fixtures use synthetic valid formats (`12-3456-789-0123456`, letters-only names).
 - Orders snapshot category/product/size/base/unit/line prices and add-on prices; later menu edits never change old orders; discount/payment reads join names for display.
 - Praf flavors stay one category (₱49/₱59, included Whipped Cream); order builder shows Cream-Based first, then Coffee-Based (owner-confirmed 2026-12-26).
-- Fulfillment state and derived money state are separate (`moneyState` = `unpaid` / `paid` / `partially_refunded` / `refunded`, derived from payment + refund sum vs payable; never stored on `orders`); refunds never overwrite fulfillment history. Refunds are per drink, cash only (even for GCash-paid orders), Manager/Owner only, server-calculated; the refund that completes a full refund returns `payable − already refunded` with any remainder on the last refund line. Remake is the default remedy on paid orders: no money/stock rows, quantity `1..ordered` per task (no cumulative cap), `pending → done` one-way (Barista/Owner), pending remakes show on the queue even if the order is Claimed. Fully refunded orders leave the queue and cannot advance.
+- Fulfillment state and derived money state are separate (`moneyState` = `unpaid` / `paid` / `partially_refunded` / `refunded`, derived from payment + refund sum vs payable; never stored on `orders`); refunds never overwrite fulfillment history. Refunds are per drink, cash only (even for GCash-paid orders), Manager/Owner only, server-calculated; the refund that completes a full refund returns `payable − already refunded` with any remainder on the last refund line. Remake is the default remedy on paid orders: no money/stock rows, quantity `1..ordered` per task (no cumulative cap), `pending → done` one-way (Barista/Owner), pending remakes show on the queue even if the order is Claimed. Fully refunded orders leave the queue and cannot advance. Refunds and remakes can only be recorded on the same Asia/Manila calendar day as the payment (`payments.marked_at`), for both remedies and all roles, no override; idempotent retries still return recorded results and Pending remakes can still be marked Done after midnight (owner-confirmed 2026-12-28; BR-REF-013; ADR-004 amendment).
 - Permissions (full matrix in `src/lib/permissions.ts`): take_order/mark_payment/apply_discount/approve_refund(no cashier)/record_remake = Owner/Manager/Cashier per matrix; Preparing/Ready + remake Done = Barista/Owner; Claimed = Owner/Manager/Cashier; menu/prices = Owner/Manager; users = Owner only; on the server always.
 - Orders history (`/orders`, BB-FR-010): paid orders only (inner join `payments`; unpaid/cancelled excluded), default Today in Asia/Manila (UTC+8 fixed), inclusive date range + optional case-insensitive first-name search (LIKE wildcards escaped), newest first, `take_order` only (Barista denied); read model never loads discount/ID or payment details; no pagination in v1 (approved).
 - Data API lockdown pattern for every new table migration: enable RLS with no permissive policies + revoke all from `anon`, `authenticated`; app DB access is server-only via Drizzle using `DATABASE_URL`.
@@ -350,4 +383,4 @@ Read `AGENTS.md`, `docs/PLAN.md`, this file, and `docs/TODO.md`. Verify the work
 
 ### Current verification status
 
-Slices 1–6 and ADR-009 validation hardening are committed/pushed (`29d56ff`, `30928e0`, `b02707e`, `6c6493f`, `39de4b2`, `51501b2`, `911438e`). Slice 6 is implemented and verified on dev per §0.1 (dev migration `0005_refunds_remakes` applied). The Orders history page (BB-FR-010) is implemented, verified on dev per §0 (typecheck, lint, build pass; unit/integration tests; 8 Playwright order E2E tests passed against production build on port 3100), and approved, committed and pushed 2026-12-28. Slice 7+, and production setup remain not started.
+Slices 1–6 and ADR-009 validation hardening are committed/pushed (`29d56ff`, `30928e0`, `b02707e`, `6c6493f`, `39de4b2`, `51501b2`, `911438e`). Slice 6 is implemented and verified on dev per §0.2 (dev migration `0005_refunds_remakes` applied). The Orders history page (BB-FR-010) is implemented, verified on dev per §0.1 (typecheck, lint, build pass; unit/integration tests; 8 Playwright order E2E tests passed against production build on port 3100), and approved, committed and pushed 2026-12-28 (`987d382`). The same-day refund/remake window (BR-REF-013) is implemented, verified on dev per §0 (typecheck, lint, build pass; 7 unit tests in `order-history.test.ts`, 19 integration tests in `orders.test.ts`, 9 Playwright order E2E tests passed against production build on port 3100), and approved, committed and pushed 2026-12-28. Slice 7+, and production setup remain not started.

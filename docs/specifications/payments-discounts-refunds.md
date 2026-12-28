@@ -1,8 +1,8 @@
 # Payments, Discounts, and Refunds Specification
 
-- **Status:** Draft — content owner-confirmed 2026-12-22; Gate 2 updates owner-confirmed 2026-12-23; Gate 4 decisions owner-approved 2026-12-24; optional Senior/PWD ID capture approved 2026-12-25; Senior/PWD ID number format and validation confirmed 2026-12-27; document review pending
-- **Version:** 0.5
-- **Last updated:** 2026-12-27
+- **Status:** Draft — content owner-confirmed 2026-12-22; Gate 2 updates owner-confirmed 2026-12-23; Gate 4 decisions owner-approved 2026-12-24; optional Senior/PWD ID capture approved 2026-12-25; Senior/PWD ID number format and validation confirmed 2026-12-27; same-day refund/remake window confirmed 2026-12-28; document review pending
+- **Version:** 0.6
+- **Last updated:** 2026-12-28
 - **Owner/reviewer:** Project owner
 - **Related requirements:** BB-FR-005, BB-FR-006, BB-FR-014, BB-FR-015; BB-NFR-002, BB-NFR-009
 - **Related ADRs:** ADR-002, ADR-004, ADR-009
@@ -38,6 +38,7 @@ Record cash and GCash payments honestly, apply the Senior/PWD discount correctly
 ## 4. Preconditions and trigger
 
 - Preconditions: the order is confirmed (Placed); the cashier is signed in.
+- Refund/remake precondition: refunds and remakes can only be recorded on the same Asia/Manila calendar day as the payment (`payments.marked_at`).
 - Trigger: the customer pays, or an item needs a remake/refund.
 
 ## 5. Main workflow — payment
@@ -55,9 +56,10 @@ Record cash and GCash payments honestly, apply the Senior/PWD discount correctly
 - **Wrong amount:** the cashier corrects the order before marking paid.
 - **Discount without a valid ID:** the cashier must not apply the discount.
 - **Invalid Senior/PWD ID number:** if the cashier enters an ID number that does not exactly match `RR-PPMM-BBB-NNNNNNN` (19 characters: 2-4-3-7 digits separated by hyphens), show a clear validation error and do not apply the discount; keep the entered value so it can be fixed or cleared, and never silently strip, reformat, or drop it. A blank ID number is still allowed and the discount still applies.
-- **Refund requested:** Manager/Owner approval required; cash only.
-- **Refund after Claimed:** allowed with Manager/Owner approval; record the refund against the affected drink.
-- **Remake requested:** record the remake; no money moves. It appears on the barista queue as Pending until marked Done.
+- **Refund requested:** Manager/Owner approval required; cash only; same payment day only.
+- **Refund after Claimed:** allowed within the same payment day with Manager/Owner approval; record the refund against the affected drink.
+- **Remake requested:** record the remake; no money moves; same payment day only. It appears on the barista queue as Pending until marked Done.
+- **Refund/remake requested after the payment day:** the order screen hides the Refund / remake actions and shows `Refunds and remakes are only allowed on the day the order was paid (Asia/Manila).`; direct server calls are rejected with the same message and write nothing. Retrying an already-recorded request with the same idempotency key still returns the recorded result.
 - **Connection lost:** do not mark paid until the request succeeds; show a clear error.
 
 ## 7. Business rules
@@ -111,11 +113,12 @@ Payable             ₱56.00
 | BR-REF-005 | Total refunds must not exceed the original payable | Design | Approved |
 | BR-REF-006 | A full refund returns the original payable, not the sum of per-item truncations | Design | Approved |
 | BR-REF-007 | Refunds are paid in cash, even for GCash payments | Owner | Approved |
-| BR-REF-008 | Refunds may be recorded after the order is Claimed, with Manager/Owner approval | Owner | Approved 2026-12-23 |
+| BR-REF-008 | Refunds may be recorded after the order is Claimed, with Manager/Owner approval, within the same payment day (BR-REF-013) | Owner | Approved 2026-12-23; clarified 2026-12-28 |
 | BR-REF-009 | Refunded quantity per drink cannot exceed the ordered quantity | Design | Approved 2026-12-23 |
 | BR-REF-010 | The refund that completes a full refund equals `payable − total already refunded`; any remainder above the truncated per-drink lines goes on the last refund line. The remainder can exceed ₱1 for multi-drink orders | Owner | Approved 2026-12-24 |
 | BR-REF-011 | Remake quantity per task is `1..ordered quantity`; no cumulative remake cap across tasks | Owner | Approved 2026-12-24 |
 | BR-REF-012 | Remakes can be recorded by Cashier, Manager, or Owner; marked Done by Barista or Owner | Owner | Confirmed 2026-12-24 |
+| BR-REF-013 | Refunds and remakes can only be recorded on the same Asia/Manila calendar day as the payment (`payments.marked_at`); applies to both remedies and all roles, with no override. Marking an already-recorded remake Done is not blocked by the window. Idempotent retries of already-recorded requests return the recorded result even after the day ends | Owner | Confirmed 2026-12-28; ADR-004 amendment |
 
 ## 8. Data requirements
 
@@ -124,7 +127,7 @@ Payable             ₱56.00
 - **Refund + RefundLine:** order, order item(s), quantity refunded, amount, reason, approved_by, created_at, method (cash).
 - **Remake:** order item, quantity, reason, status (Pending/Done), recorded_by, completed_by/at; stock effect is recorded manually as a stock movement, not auto-deducted.
 - **Money/refund state:** Unpaid, Paid, Partially Refunded, Refunded — derived from Payment and Refund records; does not overwrite fulfillment status.
-- **Validation:** refunded quantity ≤ ordered quantity; total refunds ≤ payable; discount only with a valid check; payment amount matches payable; optional ID number blank or exact 19-character `RR-PPMM-BBB-NNNNNNN` format (invalid rejected clearly, no silent drop).
+- **Validation:** refunded quantity ≤ ordered quantity; total refunds ≤ payable; refunds and remakes only on the payment day in Asia/Manila (server-checked against `payments.marked_at`); discount only with a valid check; payment amount matches payable; optional ID number blank or exact 19-character `RR-PPMM-BBB-NNNNNNN` format (invalid rejected clearly, no silent drop).
 - **Sensitive data:** no card data; optional Senior/PWD ID type/number stored only on `discounts`, never in audit logs, reports, CSV, or logs; no ID image.
 
 ## 9. Security and privacy
@@ -145,6 +148,7 @@ Payable             ₱56.00
 - Discount confirmation offers optional ID type (Senior/PWD) and ID number fields; both can be left blank and never block applying the discount. When an ID number is entered, show the expected format (`RR-PPMM-BBB-NNNNNNN`, 19 characters) and an inline error if invalid; block applying until it is fixed or cleared, keep the entered value, and never strip/reformat it silently. The mobile input hint/keyboard should still allow typing the three hyphens. Error messages must not echo the entered ID number.
 - Large buttons for Cash and GCash.
 - Confirmation step before marking paid or approving a refund.
+- After the payment day (Asia/Manila), the order screen replaces the Refund / remake controls with `Refunds and remakes are only allowed on the day the order was paid (Asia/Manila).`
 
 ## 11. Integrations and dependencies
 
@@ -176,6 +180,8 @@ Payable             ₱56.00
 | AC-PAY-017 | A Senior or PWD ID number in the exact `RR-PPMM-BBB-NNNNNNN` format | The discount is applied | Both Senior and PWD accept the same 19-character format; digits/hyphens are stored unchanged on `discounts` | Draft |
 | AC-PAY-018 | A blank ID number | The discount is applied | The discount succeeds; `id_number` stays null | Draft |
 | AC-PAY-019 | An invalid ID number (`asdasd`, `123-456`, digits-only without hyphens, wrong group lengths, spaces/symbols, or wrong length) | The cashier tries to apply the discount | A clear error is shown without echoing the ID number; the discount is not applied; no discount row/totals/audit changes are written; the field keeps the value so it can be fixed or cleared; direct DB insertion is rejected by the check constraint | Draft |
+| AC-PAY-020 | A paid order whose payment day in Asia/Manila has ended | Refund or remake is attempted | The order screen shows the closed-window message and no Refund / remake buttons; the server rejects direct calls with the same message; no refund/remake row or audit is written | Draft |
+| AC-PAY-021 | A paid order on the same Asia/Manila day (including after Claimed) | Manager approves a refund or Cashier records a remake | The action succeeds as before; retrying the same already-recorded request after the day ends returns the recorded result; marking a Pending remake Done is still allowed | Draft |
 
 ## 13. Test scenarios
 
@@ -184,7 +190,8 @@ Payable             ₱56.00
 - Invalid inputs: refund above payable; refunded quantity above ordered quantity; discount without ID; duplicate payment marking; invalid Senior/PWD ID numbers (letters, wrong hyphen grouping, digits-only without hyphens, missing/extra characters, internal spaces) rejected with a clear error and no silent drop; valid format accepted for both Senior and PWD; blank ID allowed.
 - Permission: cashier cannot refund; barista cannot see payments; manager cannot mark Preparing/Ready.
 - Failure: connection lost while marking paid; duplicate submit.
-- Refund after Claimed with Manager/Owner approval.
+- Refund after Claimed with Manager/Owner approval (same payment day).
+- Payment-day boundary (Asia/Manila): refunds and remakes succeed on the payment day and are rejected with no writes on the next day; idempotent retries stay safe.
 - Remake queue: cashier records remake; barista marks Done.
 
 ## 14. Open questions and assumptions
@@ -195,6 +202,7 @@ Payable             ₱56.00
 | Senior/PWD ID record-keeping | Question | Owner | Closed 2026-12-25 — optional ID type (`senior`/`pwd`) + number stored only on `discounts`; discount applies with or without them; never in audit logs, reports, CSV, or logs; no ID image |
 | Senior/PWD ID number format and validation | Question | Owner | Closed 2026-12-27 — same format for Senior and PWD: exactly 19 characters `RR-PPMM-BBB-NNNNNNN` (2-4-3-7 digits separated by hyphens); blank allowed; invalid rejected clearly with no auto-strip/silent drop; server validation + DB check constraint (ADR-009) |
 | Partial-refund rounding edge case | Question | Owner | Closed 2026-12-24 — truncated discounted price per drink; refund completing a full refund tops up to payable with remainder on the last refund line (BR-REF-010) |
+| Refund/remake time window | Question | Owner | Closed 2026-12-28 — same Asia/Manila calendar day as the payment (`payments.marked_at`) only, for both refunds and remakes, all roles, no override (BR-REF-013) |
 | Record-remake permission | Assumption | Owner | Confirmed 2026-12-24 — Cashier/Manager/Owner record; Barista/Owner mark Done |
 | Optional GCash reference capture | Question | Owner | Future improvement |
 | Discount stacking | Assumption | Owner | Only Senior/PWD; no other promos |

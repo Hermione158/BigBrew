@@ -1,6 +1,7 @@
 import { notFound } from 'next/navigation';
 import { requirePermission } from '@/lib/auth/current-user';
 import { formatPesos, SIZE_LABELS, SUBGROUP_LABELS } from '@/lib/menu/shared';
+import { isSameManilaDay } from '@/lib/ordering/order-history';
 import { getOrderDetail } from '@/lib/ordering/orders';
 import {
   DISCOUNT_ID_TYPE_LABELS,
@@ -57,6 +58,7 @@ export default async function OrderDetailPage({ params }: { params: Promise<{ id
       : `${ORDER_STATUS_LABELS[order.fulfillmentStatus]} · ${MONEY_STATE_LABELS[order.moneyState]}`;
   const canTakeAction = order.fulfillmentStatus === 'placed' && !order.payment;
   const canApproveRefund = can(actor.role, 'approve_refund');
+  const remedyOpen = order.payment ? isSameManilaDay(order.payment.markedAt) : false;
   const itemNameById = new Map(order.items.map((item) => [item.id, item.productName]));
 
   return (
@@ -211,6 +213,7 @@ export default async function OrderDetailPage({ params }: { params: Promise<{ id
             unitPriceCentavos: item.unitPriceCentavos,
           }))}
           canApproveRefund={canApproveRefund}
+          remedyOpen={remedyOpen}
         />
       ) : null}
 

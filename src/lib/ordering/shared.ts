@@ -77,6 +77,9 @@ export const MONEY_STATE_LABELS: Record<MoneyState, string> = {
   refunded: 'Refunded',
 };
 
+export const REMEDY_WINDOW_ERROR =
+  'Refunds and remakes are only allowed on the day the order was paid (Asia/Manila).';
+
 // Refunds are cash only in v1, even for GCash-paid orders.
 export type RefundMethod = 'cash';
 export const REFUND_METHOD_LABELS: Record<RefundMethod, string> = {

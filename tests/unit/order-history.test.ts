@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
+  isSameManilaDay,
   isValidManilaDate,
   manilaDayStartUtc,
   resolveOrderHistoryFilter,
@@ -25,6 +26,18 @@ describe('order history Manila date helpers', () => {
   it('computes today in Manila across the UTC date boundary', () => {
     expect(todayInManila(new Date('2026-12-28T15:59:59.000Z'))).toBe('2026-12-28');
     expect(todayInManila(new Date('2026-12-28T16:00:00.000Z'))).toBe('2026-12-29');
+  });
+
+  it('treats two instants as the same day only within one Manila calendar day', () => {
+    expect(
+      isSameManilaDay(new Date('2026-12-27T15:59:59.000Z'), new Date('2026-12-27T16:00:00.000Z')),
+    ).toBe(false);
+    expect(
+      isSameManilaDay(new Date('2026-12-27T16:00:00.000Z'), new Date('2026-12-28T15:59:59.000Z')),
+    ).toBe(true);
+    expect(
+      isSameManilaDay(new Date('2026-12-28T15:59:59.000Z'), new Date('2026-12-28T16:00:00.000Z')),
+    ).toBe(false);
   });
 
   it('defaults to today in Manila when dates are omitted or blank', () => {
