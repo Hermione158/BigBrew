@@ -57,10 +57,13 @@ describe.skipIf(!hasEnv)('development Supabase security and data access', () => 
       'item_add_ons',
       'payments',
       'discounts',
+      'refunds',
+      'refund_lines',
+      'remakes',
     ];
     const rls = await db.execute(sql`
       select relname, relrowsecurity from pg_class
-      where relname in ('users', 'audit_logs', 'categories', 'products', 'price_rules', 'add_ons', 'included_add_ons', 'orders', 'order_items', 'item_add_ons', 'payments', 'discounts')
+      where relname in ('users', 'audit_logs', 'categories', 'products', 'price_rules', 'add_ons', 'included_add_ons', 'orders', 'order_items', 'item_add_ons', 'payments', 'discounts', 'refunds', 'refund_lines', 'remakes')
         and relnamespace = 'public'::regnamespace
     `);
     const rows = rls as unknown as Array<{ relname: string; relrowsecurity: boolean }>;
@@ -70,7 +73,7 @@ describe.skipIf(!hasEnv)('development Supabase security and data access', () => 
     const grants = await db.execute(sql`
       select count(*)::int as count from information_schema.role_table_grants
       where table_schema = 'public'
-        and table_name in ('users', 'audit_logs', 'categories', 'products', 'price_rules', 'add_ons', 'included_add_ons', 'orders', 'order_items', 'item_add_ons', 'payments', 'discounts')
+        and table_name in ('users', 'audit_logs', 'categories', 'products', 'price_rules', 'add_ons', 'included_add_ons', 'orders', 'order_items', 'item_add_ons', 'payments', 'discounts', 'refunds', 'refund_lines', 'remakes')
         and grantee in ('anon', 'authenticated')
     `);
     const grantRows = grants as unknown as Array<{ count: number }>;
@@ -93,6 +96,9 @@ describe.skipIf(!hasEnv)('development Supabase security and data access', () => 
       'item_add_ons',
       'payments',
       'discounts',
+      'refunds',
+      'refund_lines',
+      'remakes',
     ];
     for (const table of appTables) {
       const res = await fetch(`${base}/rest/v1/${table}?select=id`, {

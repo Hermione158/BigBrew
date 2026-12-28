@@ -1,6 +1,6 @@
 import { requirePermission } from '@/lib/auth/current-user';
 import { SIZE_LABELS } from '@/lib/menu/shared';
-import { getQueueOrders } from '@/lib/ordering/orders';
+import { getPendingRemakes, getQueueOrders } from '@/lib/ordering/orders';
 import {
   FRUIT_TEA_BASE_LABELS,
   ORDER_STATUS_LABELS,
@@ -12,6 +12,7 @@ import {
 import { can } from '@/lib/permissions';
 import { QueueActionButton } from './queue-action-button';
 import { RefreshQueueButton } from './refresh-queue-button';
+import { RemakeDoneButton } from './remake-action-button';
 
 function formatQueueTime(date: Date) {
   return new Intl.DateTimeFormat('en-PH', {
@@ -39,7 +40,7 @@ function QueueCard({
   const action = actionForStatus(order.fulfillmentStatus);
   const showAction =
     action === 'claimed' ? canClaim && order.fulfillmentStatus === 'ready' : canPrepare;
-  const drinkCount = order.items.reduce((sum, item) => sum + item.quantity, 0);
+  const drinkCount = order.items.reduce((sum, item) => sum + (item.quantity - item.refundedQuantity), 0);
 
   return (
     <article
@@ -58,9 +59,18 @@ function QueueCard({
       <ul className="mt-3 space-y-2">
         {order.items.map((item) => (
           <li key={item.id} className="text-sm">
-            <p className="font-medium">
+            <p
+              className={`font-medium ${
+                item.refundedQuantity >= item.quantity ? 'text-stone-500 line-through' : ''
+              }`}
+            >
               {item.quantity}× {item.productName} · {SIZE_LABELS[item.size]}
             </p>
+            {item.refundedQuantity > 0 ? (
+              <p className="font-medium text-red-800">
+                Refunded: {item.refundedQuantity} of {item.quantity}
+              </p>
+            ) : null}
             <p className="text-stone-600">
               {item.categoryName} · Sugar {item.sugarPercent}%
               {item.fruitTeaBase ? ` · ${FRUIT_TEA_BASE_LABELS[item.fruitTeaBase]}` : ''}
@@ -85,9 +95,10 @@ function QueueCard({
 
 export default async function QueuePage() {
   const actor = await requirePermission('view_queue');
-  const orders = await getQueueOrders();
+  const [orders, pendingRemakes] = await Promise.all([getQueueOrders(), getPendingRemakes()]);
   const canPrepare = can(actor.role, 'mark_preparing_ready');
   const canClaim = can(actor.role, 'mark_claimed');
+  const canCompleteRemake = can(actor.role, 'complete_remake');
 
   return (
     <section className="space-y-5">
@@ -102,7 +113,42 @@ export default async function QueuePage() {
         <RefreshQueueButton />
       </div>
 
-      {orders.length === 0 ? (
+      {pendingRemakes.length > 0 ? (
+        <section aria-labelledby="pending-remakes-heading" className="space-y-3">
+          <h2
+            id="pending-remakes-heading"
+            className="text-sm font-bold uppercase tracking-wide"
+          >
+            Pending remakes ({pendingRemakes.length})
+          </h2>
+          <ul className="space-y-3">
+            {pendingRemakes.map((remake) => (
+              <li key={remake.id}>
+                <article className="rounded-xl border border-stone-200 bg-white p-4">
+                  <div className="flex items-baseline justify-between gap-3">
+                    <h3 className="text-base font-bold">
+                      Remake: {remake.productName} · {SIZE_LABELS[remake.size]} ×{remake.quantity}
+                    </h3>
+                    <p className="shrink-0 text-xs text-stone-600">
+                      {formatQueueTime(remake.recordedAt)}
+                    </p>
+                  </div>
+                  <p className="mt-1 text-sm text-stone-600">
+                    {remake.reason} · {remake.customerFirstName}
+                  </p>
+                  {canCompleteRemake ? (
+                    <div className="mt-4">
+                      <RemakeDoneButton remakeId={remake.id} />
+                    </div>
+                  ) : null}
+                </article>
+              </li>
+            ))}
+          </ul>
+        </section>
+      ) : null}
+
+      {orders.length === 0 && pendingRemakes.length === 0 ? (
         <p className="rounded-xl border border-stone-200 bg-white p-4 text-sm text-stone-600">
           No pending orders.
         </p>

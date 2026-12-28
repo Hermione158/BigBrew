@@ -322,3 +322,87 @@ export const discounts = pgTable(
     ),
   ],
 );
+
+export const refundMethod = pgEnum('refund_method', ['cash']);
+export const remakeStatus = pgEnum('remake_status', ['pending', 'done']);
+
+// Refunds are cash only and require Manager/Owner approval. Fulfillment status is never changed here.
+export const refunds = pgTable(
+  'refunds',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    idempotencyKey: uuid('idempotency_key').notNull(),
+    orderId: uuid('order_id')
+      .notNull()
+      .references(() => orders.id, { onDelete: 'restrict' }),
+    amountCentavos: integer('amount_centavos').notNull(),
+    reason: text('reason').notNull(),
+    approvedBy: uuid('approved_by')
+      .notNull()
+      .references(() => users.id, { onDelete: 'restrict' }),
+    method: refundMethod('method').notNull().default('cash'),
+    createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [
+    uniqueIndex('refunds_idempotency_key_unique').on(t.idempotencyKey),
+    index('refunds_order_id_idx').on(t.orderId),
+    index('refunds_created_at_idx').on(t.createdAt),
+    check('refunds_amount_positive', sql`${t.amountCentavos} > 0`),
+    check('refunds_reason_nonempty', sql`length(btrim(${t.reason})) > 0`),
+  ],
+);
+
+export const refundLines = pgTable(
+  'refund_lines',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    refundId: uuid('refund_id')
+      .notNull()
+      .references(() => refunds.id, { onDelete: 'restrict' }),
+    orderItemId: uuid('order_item_id')
+      .notNull()
+      .references(() => orderItems.id, { onDelete: 'restrict' }),
+    quantity: integer('quantity').notNull(),
+    amountCentavos: integer('amount_centavos').notNull(),
+  },
+  (t) => [
+    uniqueIndex('refund_lines_refund_item_unique').on(t.refundId, t.orderItemId),
+    index('refund_lines_refund_id_idx').on(t.refundId),
+    index('refund_lines_order_item_id_idx').on(t.orderItemId),
+    check('refund_lines_quantity_positive', sql`${t.quantity} >= 1`),
+    check('refund_lines_amount_nonnegative', sql`${t.amountCentavos} >= 0`),
+  ],
+);
+
+// Remake is the default remedy: no money moves and stock is adjusted manually later.
+export const remakes = pgTable(
+  'remakes',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    idempotencyKey: uuid('idempotency_key').notNull(),
+    orderItemId: uuid('order_item_id')
+      .notNull()
+      .references(() => orderItems.id, { onDelete: 'restrict' }),
+    quantity: integer('quantity').notNull(),
+    reason: text('reason').notNull(),
+    status: remakeStatus('status').notNull().default('pending'),
+    recordedBy: uuid('recorded_by')
+      .notNull()
+      .references(() => users.id, { onDelete: 'restrict' }),
+    recordedAt: timestamp('recorded_at', { withTimezone: true }).notNull().defaultNow(),
+    completedBy: uuid('completed_by').references(() => users.id, { onDelete: 'restrict' }),
+    completedAt: timestamp('completed_at', { withTimezone: true }),
+  },
+  (t) => [
+    uniqueIndex('remakes_idempotency_key_unique').on(t.idempotencyKey),
+    index('remakes_status_recorded_at_idx').on(t.status, t.recordedAt),
+    index('remakes_order_item_id_idx').on(t.orderItemId),
+    check('remakes_quantity_positive', sql`${t.quantity} >= 1`),
+    check('remakes_reason_nonempty', sql`length(btrim(${t.reason})) > 0`),
+    check(
+      'remakes_completion_matches_status',
+      sql`(${t.status} = 'pending' AND ${t.completedBy} IS NULL AND ${t.completedAt} IS NULL)
+        OR (${t.status} = 'done' AND ${t.completedBy} IS NOT NULL AND ${t.completedAt} IS NOT NULL)`,
+    ),
+  ],
+);

@@ -15,6 +15,9 @@ import {
   payments,
   priceRules,
   products,
+  refundLines,
+  refunds,
+  remakes,
   users,
 } from '../../src/db/schema';
 import { createAdminClient } from '../../src/lib/supabase/admin';
@@ -33,6 +36,7 @@ const hasEnv = Boolean(
 const runId = randomUUID().slice(0, 8);
 const cashierEmail = `e2e-cashier-${runId}@example.invalid`;
 const baristaEmail = `e2e-barista-${runId}@example.invalid`;
+const managerEmail = `e2e-manager-${runId}@example.invalid`;
 const password = `Order-${runId}-pw`;
 const guestName = 'Eve Guest';
 const letterRunId = runId.replace(/[0-9]/g, (digit) => 'abcdefghij'[Number(digit)]);
@@ -45,6 +49,7 @@ const discountCategoryName = `E2E Discount Category ${runId}`;
 const discountFlavorName = `E2E Discount Flavor ${runId}`;
 let cashierId = '';
 let baristaId = '';
+let managerId = '';
 let categoryId = '';
 let discountCategoryId = '';
 let includedAddonId = '';
@@ -71,6 +76,13 @@ test.describe('order creation and cancellation', () => {
       });
       expect(baristaAuth.error).toBeNull();
       baristaId = baristaAuth.data.user!.id;
+      const managerAuth = await admin.auth.admin.createUser({
+        email: managerEmail,
+        password,
+        email_confirm: true,
+      });
+      expect(managerAuth.error).toBeNull();
+      managerId = managerAuth.data.user!.id;
 
       await db.insert(users).values([
         {
@@ -86,6 +98,14 @@ test.describe('order creation and cancellation', () => {
           name: 'E2E Order Barista',
           email: baristaEmail,
           role: 'barista',
+          isActive: true,
+          mustChangePassword: false,
+        },
+        {
+          id: managerId,
+          name: 'E2E Order Manager',
+          email: managerEmail,
+          role: 'manager',
           isActive: true,
           mustChangePassword: false,
         },
@@ -136,7 +156,7 @@ test.describe('order creation and cancellation', () => {
     if (!hasEnv) return;
     const { client, db } = createDb(process.env.DATABASE_URL!);
     try {
-      const actorIds = [cashierId, baristaId].filter(Boolean);
+      const actorIds = [cashierId, baristaId, managerId].filter(Boolean);
       const orderIds =
         actorIds.length > 0
           ? (await db.select({ id: orders.id }).from(orders).where(inArray(orders.createdBy, actorIds))).map(
@@ -144,12 +164,20 @@ test.describe('order creation and cancellation', () => {
             )
           : [];
       if (orderIds.length > 0) {
+        const refundIds = (
+          await db.select({ id: refunds.id }).from(refunds).where(inArray(refunds.orderId, orderIds))
+        ).map((row) => row.id);
+        if (refundIds.length > 0) {
+          await db.delete(refundLines).where(inArray(refundLines.refundId, refundIds));
+        }
+        await db.delete(refunds).where(inArray(refunds.orderId, orderIds));
         await db.delete(payments).where(inArray(payments.orderId, orderIds));
         await db.delete(discounts).where(inArray(discounts.orderId, orderIds));
         const itemIds = (
           await db.select({ id: orderItems.id }).from(orderItems).where(inArray(orderItems.orderId, orderIds))
         ).map((row) => row.id);
         if (itemIds.length > 0) {
+          await db.delete(remakes).where(inArray(remakes.orderItemId, itemIds));
           await db.delete(itemAddOns).where(inArray(itemAddOns.orderItemId, itemIds));
         }
         await db.delete(orderItems).where(inArray(orderItems.orderId, orderIds));
@@ -335,12 +363,20 @@ test.describe('order creation and cancellation', () => {
     await expect(page).toHaveURL(/\/home$/);
   }
 
+  async function signInManager(page: Page) {
+    await page.goto('/sign-in');
+    await page.getByLabel('Email').fill(managerEmail);
+    await page.getByLabel('Password').fill(password);
+    await page.getByRole('button', { name: 'Sign in' }).click();
+    await expect(page).toHaveURL(/\/home$/);
+  }
+
   async function signOut(page: Page) {
     await page.getByRole('button', { name: 'Sign out' }).click();
     await expect(page).toHaveURL(/\/sign-in$/);
   }
 
-  async function createDiscountOrder(page: Page, firstName: string) {
+  async function createDiscountOrder(page: Page, firstName: string, quantity = 1) {
     await page.getByRole('link', { name: 'New order' }).first().click();
     await expect(page).toHaveURL(/\/orders\/new$/);
     await page.getByLabel('Customer first name').fill(firstName);
@@ -348,9 +384,13 @@ test.describe('order creation and cancellation', () => {
     await page.getByRole('button', { name: discountFlavorName, exact: true }).click();
     await page.getByRole('button', { name: 'Medio (₱71.00)', exact: true }).click();
     await page.getByRole('button', { name: '50%', exact: true }).click();
-    await expect(page.getByText('Per drink: ₱71.00 · Line total: ₱71.00')).toBeVisible();
+    if (quantity !== 1) await page.getByLabel('Quantity').fill(String(quantity));
+    const lineTotal = (71 * quantity).toLocaleString('en-PH');
+    await expect(
+      page.getByText(`Per drink: ₱71.00 · Line total: ₱${lineTotal}.00`),
+    ).toBeVisible();
     await page.getByRole('button', { name: 'Add drink' }).click();
-    await expect(page.getByText('Subtotal: ₱71.00')).toBeVisible();
+    await expect(page.getByText(`Subtotal: ₱${lineTotal}.00`)).toBeVisible();
     await page.getByRole('button', { name: 'Confirm order' }).click();
     await expect(page).toHaveURL(/\/orders\/[0-9a-f-]+$/);
     const orderId = page.url().split('/').pop()!;
@@ -583,5 +623,133 @@ test.describe('order creation and cancellation', () => {
     } finally {
       await client.end({ timeout: 2 });
     }
+  });
+
+  test('Cashier records a remake; Barista marks it Done from the queue', async ({ page }) => {
+    await signInCashier(page);
+    const orderId = await createDiscountOrder(page, 'Remake Guest');
+    await page.getByRole('button', { name: 'Cash ₱71.00', exact: true }).click();
+    await page.getByRole('button', { name: 'Confirm payment' }).click();
+    await expect(page.getByText('Paid · manually marked as paid by E2E Order Cashier')).toBeVisible();
+
+    await page.getByRole('button', { name: 'Refund / remake' }).click();
+    await expect(
+      page.getByRole('heading', { name: `Refund / remake — ${discountFlavorName}` }),
+    ).toBeVisible();
+    await expect(page.getByLabel('Remake (Recommended)')).toBeChecked();
+    await expect(page.getByLabel('Cash refund (Exceptional)')).toHaveCount(0);
+    await page.getByLabel('Reason').fill('Wrong sweetness');
+    await page.getByRole('button', { name: 'Continue' }).click();
+    await expect(page.getByRole('heading', { name: 'Confirm remake' })).toBeVisible();
+    await page.getByRole('button', { name: 'Confirm remake' }).click();
+
+    await expect(page.getByRole('heading', { name: 'Remakes' })).toBeVisible();
+    await expect(page.getByText('1× ' + discountFlavorName + ' · Pending')).toBeVisible();
+    await expect(page.getByText('Reason: Wrong sweetness')).toBeVisible();
+    await signOut(page);
+
+    await signInBarista(page);
+    await page.getByRole('link', { name: 'Queue' }).first().click();
+    await expect(page).toHaveURL(/\/queue$/);
+    await expect(page.getByRole('heading', { name: /^Pending remakes \(/ })).toBeVisible();
+    const remakeCard = page.locator('article', {
+      has: page.getByRole('heading', { name: `Remake: ${discountFlavorName} · Medio ×1` }),
+    });
+    await expect(remakeCard).toBeVisible();
+    await expect(remakeCard).toContainText('Wrong sweetness');
+    await expect(remakeCard).not.toContainText('₱');
+    await remakeCard.getByRole('button', { name: 'Mark remake done' }).click();
+    await remakeCard.getByRole('button', { name: 'Confirm done' }).click();
+    await expect(remakeCard).toHaveCount(0);
+
+    const { client, db } = createDb(process.env.DATABASE_URL!);
+    try {
+      const [item] = await db
+        .select({ id: orderItems.id })
+        .from(orderItems)
+        .where(eq(orderItems.orderId, orderId));
+      const [remake] = await db.select().from(remakes).where(eq(remakes.orderItemId, item.id));
+      expect(remake).toMatchObject({
+        quantity: 1,
+        reason: 'Wrong sweetness',
+        status: 'done',
+        recordedBy: cashierId,
+        completedBy: baristaId,
+      });
+      expect(remake.completedAt).toBeInstanceOf(Date);
+    } finally {
+      await client.end({ timeout: 2 });
+    }
+  });
+
+  test('Manager approves partial then full cash refund on a GCash-paid order', async ({ page }) => {
+    await signInCashier(page);
+    const orderId = await createDiscountOrder(page, 'Refund Guest', 2);
+    await page.getByRole('button', { name: 'Apply Senior/PWD discount' }).click();
+    await page.getByRole('button', { name: 'Confirm discount' }).click();
+    await expect(page.locator('dl')).toContainText('₱113.00');
+    await page.getByRole('button', { name: 'GCash ₱113.00', exact: true }).click();
+    await page.getByRole('button', { name: 'Confirm payment' }).click();
+    await expect(page.getByText('Paid · manually marked as paid by E2E Order Cashier')).toBeVisible();
+    await signOut(page);
+
+    await signInManager(page);
+    await page.goto(`/orders/${orderId}`);
+    await expect(page.getByRole('heading', { name: 'Refund Guest' })).toBeVisible();
+    await page.getByRole('button', { name: 'Refund / remake' }).click();
+    await page.getByLabel('Cash refund (Exceptional)').check();
+    await page.getByLabel('Reason').fill('Wrong drink');
+    await expect(page.getByText('Refund amount (preview): ₱56.00')).toBeVisible();
+    await expect(page.getByText('Remaining refundable after this: ₱57.00')).toBeVisible();
+    await page.getByRole('button', { name: 'Continue' }).click();
+    await expect(page.getByRole('heading', { name: 'Confirm cash refund' })).toBeVisible();
+    await expect(
+      page.getByText('Cash refund: ₱56.00 — pay the customer in cash'),
+    ).toBeVisible();
+    await page.getByRole('button', { name: 'Confirm refund' }).click();
+
+    await expect(page.getByText('Paid · Partially Refunded')).toBeVisible();
+    await expect(page.getByRole('heading', { name: 'Refunds' })).toBeVisible();
+    await expect(page.getByText('Refunded: 1 of 2')).toBeVisible();
+    await expect(page.getByText('₱56.00 · Cash')).toBeVisible();
+
+    await page.getByRole('button', { name: 'Refund / remake' }).click();
+    await page.getByLabel('Cash refund (Exceptional)').check();
+    await page.getByLabel('Reason').fill('Second cup spilled');
+    await expect(page.getByText('Refund amount (preview): ₱57.00')).toBeVisible();
+    await expect(
+      page.getByText('Completes a full refund of the original payable (₱113.00).'),
+    ).toBeVisible();
+    await page.getByRole('button', { name: 'Continue' }).click();
+    await page.getByRole('button', { name: 'Confirm refund' }).click();
+
+    await expect(page.getByText('Paid · Refunded')).toBeVisible();
+    await expect(page.getByText('Refunded: 2 of 2')).toBeVisible();
+    await expect(page.getByText('₱57.00 · Cash')).toBeVisible();
+    await expect(page.getByText('Refunded in cash: ₱113.00 of ₱113.00')).toBeVisible();
+
+    const { client, db } = createDb(process.env.DATABASE_URL!);
+    try {
+      const refundRows = await db.select().from(refunds).where(eq(refunds.orderId, orderId));
+      expect(refundRows.map((row) => [row.amountCentavos, row.method, row.approvedBy])).toEqual([
+        [5600, 'cash', managerId],
+        [5700, 'cash', managerId],
+      ]);
+      const lineRows = await db
+        .select()
+        .from(refundLines)
+        .where(inArray(refundLines.refundId, refundRows.map((row) => row.id)));
+      expect(lineRows.map((row) => row.quantity).sort()).toEqual([1, 1]);
+      const [payment] = await db.select().from(payments).where(eq(payments.orderId, orderId));
+      expect(payment.method).toBe('gcash');
+      const [order] = await db.select().from(orders).where(eq(orders.id, orderId));
+      expect(order.fulfillmentStatus).toBe('paid');
+    } finally {
+      await client.end({ timeout: 2 });
+    }
+
+    // Fully refunded order leaves the barista queue.
+    await page.goto('/queue');
+    await expect(page.getByText('Refund Guest')).toHaveCount(0);
   });
 });

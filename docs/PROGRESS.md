@@ -1,13 +1,64 @@
 # BigBrew — Progress and Session Handoff
 
-- **Last updated:** 2026-12-27
-- **Overall status:** Gates 0–5 complete. Gate 6 in progress — **Slice 1 (authentication, roles, staff accounts)** committed/pushed 2026-12-26 (`29d56ff`); **Slice 2 (menu catalog and menu/price management)** approved, committed/pushed 2026-12-26 (`30928e0`); **Slice 3 (order creation and pricing)** approved, committed/pushed 2026-12-26 (`b02707e`); **Slice 4 (Senior/PWD discount and manual payment recording)** implemented and verified on the dev Supabase project 2026-12-26, approved and committed/pushed 2026-12-27 (`6c6493f`); **ADR-009 order input validation hardening** implemented, verified, committed/pushed 2026-12-27 (`39de4b2`); **Slice 5 (Barista queue and fulfillment statuses)** implemented, verified, approved, committed/pushed 2026-12-27 (`51501b2`).
+- **Last updated:** 2026-12-28
+- **Overall status:** Gates 0–5 complete. Gate 6 in progress — **Slice 1 (authentication, roles, staff accounts)** committed/pushed 2026-12-26 (`29d56ff`); **Slice 2 (menu catalog and menu/price management)** approved, committed/pushed 2026-12-26 (`30928e0`); **Slice 3 (order creation and pricing)** approved, committed/pushed 2026-12-26 (`b02707e`); **Slice 4 (Senior/PWD discount and manual payment recording)** implemented and verified on the dev Supabase project 2026-12-26, approved and committed/pushed 2026-12-27 (`6c6493f`); **ADR-009 order input validation hardening** implemented, verified, committed/pushed 2026-12-27 (`39de4b2`); **Slice 5 (Barista queue and fulfillment statuses)** implemented, verified, approved, committed/pushed 2026-12-27 (`51501b2`); **Slice 6 (Refund and remake handling)** implemented and verified on the dev Supabase project 2026-12-28, **awaiting owner review/approval (uncommitted)**.
 - **Current SDLC phase:** Gate 6 — Implementation
-- **Current task:** Slice 5 completed 2026-12-27; next is Slice 6 — Refund and remake handling.
+- **Current task:** Slice 6 implemented and verified 2026-12-28; owner review/approval pending; next is Slice 7 — Ingredient inventory, stock movements, low stock, stock log.
 
 > This is a concise handoff, not a conversation transcript. Update it after every meaningful session. Never invent completed work or test results.
 
-## 0. Completed this session (2026-12-27) — Slice 5: Barista queue and fulfillment statuses
+## 0. Completed this session (2026-12-28) — Slice 6: Refund and remake handling
+
+### What exists now
+
+- **Schema/migration (`src/db/schema.ts`, `drizzle/0005_refunds_remakes.sql`):**
+  - Enums `refund_method` (`cash`) and `remake_status` (`pending`, `done`).
+  - `refunds`: unique `idempotency_key`, `order_id` FK → `orders` RESTRICT, `amount_centavos > 0`, non-empty `reason`, `approved_by` FK → `users` RESTRICT, `method` default `cash`, `created_at`; indexes on `order_id`, `created_at`.
+  - `refund_lines`: `refund_id` FK → `refunds` RESTRICT, `order_item_id` FK → `order_items` RESTRICT, `quantity >= 1`, `amount_centavos >= 0`, unique `(refund_id, order_item_id)`; indexes on `refund_id`, `order_item_id`.
+  - `remakes`: unique `idempotency_key`, `order_item_id` FK → `order_items` RESTRICT, `quantity >= 1`, non-empty `reason`, `status` default `pending`, `recorded_by` FK → `users` RESTRICT, `recorded_at`, nullable `completed_by` (FK → `users` RESTRICT) / `completed_at`, check `pending ⇔ both null` and `done ⇔ both not null`; indexes `(status, recorded_at)`, `order_item_id`.
+  - Migration appended RLS enable + `REVOKE ALL ... FROM anon, authenticated` for all 3 tables. **Applied to dev Supabase project only** via `npm run db:migrate`; no production DB touched.
+- **Refund math and shared types (`src/lib/ordering/refunds.ts`, `src/lib/ordering/shared.ts`, `src/lib/validation.ts`):**
+  - `discountedUnitRefundCentavos(unitPriceCentavos, discountRateBps)` = discounted per-drink price truncated to whole pesos (`floor(floor(unitPrice × (10000 − bps) / 10000) / 100) × 100`).
+  - `allocateRefund(...)`: per-drink refund; caps at remaining unrefunded quantity; partial amount = truncated discounted unit price × quantity; when the request makes every item fully refunded it sets the refund amount to `payable − alreadyRefunded` so total refunds equal `orders.payable_centavos`, putting any remainder above truncated lines on the last `refund_lines.amount_centavos` of that refund. Example: 3 × ₱31.00 with Senior/PWD 20% → payable ₱74.00; refunds ₱24.00, ₱24.00, ₱26.00. Multi-drink remainder can exceed ₱1; remainder non-negative checked.
+  - `deriveMoneyState({ hasPayment, refundedCentavos, payableCentavos })` → `unpaid` / `paid` / `partially_refunded` / `refunded`; never stored on `orders`, never changes `fulfillment_status`.
+  - Shared types/labels: `MoneyState` + refund labels, `RefundMethod` (`cash`), `RemakeStatus`, `OrderDetailRefund`/`OrderDetailRefundLine`, `OrderDetailRemake`, `refundedQuantity` on `OrderDetailItem` and `QueueOrderItem`, `QueueRemake`, input types, `MAX_REASON_LENGTH = 500`.
+  - Strict Zod schemas: `recordRemakeSchema` (`idempotencyKey` uuid, `orderItemId` uuid, `quantity` int ≥ 1, `reason` trimmed non-empty ≤ 500), `completeRemakeSchema` (`remakeId` uuid), `approveRefundSchema` (`idempotencyKey`, `orderId`, `orderItemId`, `quantity`, `reason`); unknown fields (e.g. client amounts/method) rejected.
+- **Server actions (`src/app/(app)/orders/refund-actions.ts`):**
+  - `recordRemake`: requires `record_remake` (Owner/Manager/Cashier); idempotent retry by same actor returns "Remake already recorded."; requires existing item + payment (paid orders only); rejects `quantity > order_items.quantity`; inserts `pending` remake (multiple remakes per item allowed; per-task quantity `1..ordered`); writes audit `order.remake_recorded` (`money_moved: false`, no price fields); revalidates `/queue` and `/orders/[id]`.
+  - `completeRemake`: requires `complete_remake` (Barista/Owner); locks remake row `FOR UPDATE`; rejects non-pending (`This remake is already marked Done. Refresh and try again.`); one-way update to `done` with `completed_by`/`completed_at`; audit `order.remake_completed`; no money/stock rows.
+  - `approveRefund`: requires `approve_refund` (Manager/Owner); validates strict input; one transaction locks order `FOR UPDATE` and item rows `FOR UPDATE`; rejects orders without payment; rebuilds already-refunded quantities/amounts from `refund_lines` joined to `refunds`; calls `allocateRefund`; inserts `refunds` (`method: 'cash'` always, even for GCash-paid orders) + `refund_lines`; writes audit `order.refund_approved` with before/after derived money state and amounts (no Senior/PWD ID data); idempotent duplicate key handled (same actor returns "Refund already recorded.", other actor rejected); audit failure rolls everything back; revalidates `/queue` and `/orders/[id]`.
+  - `advanceOrderStatus` (`src/app/(app)/queue/actions.ts`) now rejects advancing a fully refunded order (e.g. `This order is fully refunded and cannot be marked Claimed.`).
+- **Read models (`src/lib/ordering/orders.ts`):**
+  - `getOrderDetail`: loads `refunds` (with approver name + lines) and `remakes` (with recorded-by/completed-by names), `refundedCentavos`, derived `moneyState`, per-item `refundedQuantity`; totals and fulfillment status stay as stored.
+  - `getQueueOrders`: excludes fully refunded orders (`sum(refunds) >= payable`) and adds per-item `refundedQuantity` (no prices/payment/discount); removed Slice 5 `shortcut:` comment.
+  - `getPendingRemakes`: pending remakes across all orders (including `claimed` orders) with order id, first name, drink name/size, remake quantity, reason, time; **no prices, discounts, or payment data**.
+- **UI:**
+  - Order detail (`src/app/(app)/orders/[id]/page.tsx`, new `order-refund-remake.tsx`): header shows combined status e.g. `Claimed · Partially Refunded` / `Paid · Refunded`; refunded item count marked `Refunded: x of y`; payment card shows `Refunded in cash: ₱… of ₱…`; for paid orders a `Refund / remake` section lists drinks with remaining count, opens a sheet with units stepper, remedy radio (`Remake (Recommended)`; `Cash refund (Exceptional)` visible only to Manager/Owner with remaining units), required reason, live refund preview incl. full-refund completion notice, confirmation step (shows amount/reason/actor), keeps inputs on connection loss, generates idempotency key on open; history sections list refunds (amount, Cash, approver, time, reason, lines) and remakes (quantity, drink, Pending/Done, recorded/done by, reason). Cashier can record remake but not choose refund.
+  - Queue (`src/app/(app)/queue/page.tsx`, new `remake-action-button.tsx`): `Pending remakes (n)` section above order sections; card shows drink/size/quantity, reason, customer first name, time, no prices; `Mark remake done` (Barista/Owner only) with confirmation; partially refunded drinks show `Refunded: x of y`, fully refunded lines struck through, drink count excludes refunded quantities.
+- **Tests:**
+  - New unit file `tests/unit/refunds.test.ts`: 10 tests — truncation, IP6-01 partial, IP6-02 full-refund payable example, multi-drink remainder above ₱1, no-discount/sub-peso truncation, rejections (over qty, unknown item, fully refunded, invalid qty), full sequence sum equals payable, derived money states, role matrix, strict validation.
+  - Integration `tests/integration/orders.test.ts`: updated imports/cleanup (`refund_lines`, `remakes`, `refunds` removed before items/orders/users), existing queue assertion adds `refundedQuantity`, new tests cover IP6-01..07: partial → full lifecycle with GCash→cash method, status preserved when claimed, permissions, idempotency, validation, audit without ID number, audit-failure rollback; fully refunded/ready order leaves queue and claim blocked; concurrent refund race yields exactly one winner; remake paid-only, role rules, cap, pending visible while claimed, one-way completion, idempotency, multiple remakes, audit rollback, minimized projections.
+  - Security `tests/integration/security.test.ts`: RLS/revoked grants and Data API block lists include `refunds`, `refund_lines`, `remakes` (15 app tables).
+  - E2E `tests/e2e/orders.spec.ts`: adds a temporary Manager user; 7 tests now — new `Cashier records a remake; Barista marks it Done from the queue` (UI + DB) and `Manager approves partial then full cash refund on a GCash-paid order` (2 × ₱71 Senior/PWD → ₱113.00 payable; ₱56.00 then ₱57.00; statuses `Paid · Partially Refunded` / `Paid · Refunded`; refunds table/line checks, payment still GCash, order leaves queue); cleanup removes `refund_lines`, `remakes`, `refunds` before items/orders/users.
+
+### Verified this session — exact commands / results
+
+- `npm run typecheck` — pass.
+- `npm run lint` — pass.
+- `npm run build` — pass.
+- `npm run db:generate -- --name refunds_remakes` — created `drizzle/0005_refunds_remakes.sql`; appended RLS/revoke; `npm run db:migrate` — `Migrations applied.` on dev only.
+- `npx vitest run tests/unit/refunds.test.ts` — **10 passed**.
+- `npx vitest run tests/unit/refunds.test.ts tests/integration/orders.test.ts tests/integration/security.test.ts` — **3 files, 31 passed**.
+- `npm test` — full parallel runs hit 10s hook timeouts on dev Supabase `seedMenu`/cleanup hooks (`tests/integration/orders.test.ts` first run: all other 9 files passed; second run and `npx vitest run --no-file-parallelism`: `menu.test.ts` and `orders.test.ts` beforeAll/afterAll timed out; same transient dev-pooler issue seen in Slice 5, no test assertion failed). Targeted rerun `npx vitest run tests/integration/orders.test.ts` — **17 passed** (227s, dev DB was slow). The 31 targeted tests (10 unit + 17 orders integration + 4 security) all passed.
+- E2E against production build on port 3100: `$env:PLAYWRIGHT_BASE_URL='http://localhost:3100'; npx playwright test tests/e2e/orders.spec.ts` — **7 passed** (1.8m).
+- `tests/e2e/auth.spec.ts` and `tests/e2e/menu.spec.ts` not rerun this session.
+
+### Not done / pending
+
+- Slice 6 is **not committed/pushed**; owner review and approval needed first. (Working tree also still contains the 2 pre-existing cosmetic edits in `scripts/migrate.ts` and `src/lib/ordering/pricing.ts`, left untouched.)
+- Slice 7+ and production setup not started.
+
+## 0.1 Historical record (2026-12-27) — Slice 5: Barista queue and fulfillment statuses
 
 ### What exists now
 
@@ -47,7 +98,7 @@
 - Slice 5 approved, committed and pushed 2026-12-27 as `51501b2` (docs status commit follows).
 - Slice 6 refunds/remakes (including excluding fully refunded orders from queue and blocking claim), later slices, and production setup not started.
 
-## 0.1 Historical record (2026-12-27) — ADR-009 order input validation hardening
+## 0.2 Historical record (2026-12-27) — ADR-009 order input validation hardening
 
 ### What exists now
 
@@ -81,11 +132,11 @@
 - Slice 5 (Barista queue and fulfillment statuses) and later slices not started.
 - Owner manual phone check of the new helpers/keyboard remains optional/recommended.
 
-## 0.2 Historical record (2026-12-26) — Slice 4: Senior/PWD discount and manual payment recording
+## 0.3 Historical record (2026-12-26) — Slice 4: Senior/PWD discount and manual payment recording
 
 > Historical record of Slice 4 implementation.
 
-## 0.3 Historical record (2026-12-27, docs-only before implementation) — validation rules confirmed and documented
+## 0.4 Historical record (2026-12-27, docs-only before implementation) — validation rules confirmed and documented
 
 - Owner confirmed the Senior/PWD ID number format (optional; blank allowed; else exact 19-char `RR-PPMM-BBB-NNNNNNN` for both Senior and PWD) and first-name rules (required, max 100, at least 2 letters, no digits, Unicode letters/spaces/period/hyphen/apostrophe only), with server + DB checks and clear errors. Recorded in ADR-009, ADR-004 amendment, PLAN, implementation-plan, specs, TODO. Implementation completed in §0 above.
 
@@ -170,15 +221,21 @@
 ## 2. Repository and implementation state
 
 - **Git:** repository `C:\Users\micha\Downloads\BigBrew_Project` (own repo, `main`), Slice 5 feature commit `51501b2` (committed/pushed 2026-12-27). Validation hardening `39de4b2`; Slice 4 `6c6493f`; Slice 3 `b02707e`; Slice 2 `30928e0`; Slice 1 `29d56ff`; earlier `c2a732f`, `7a05a17`, `6140cb5`.
-- **Working tree:** clean after the Slice 5 docs status update. `.env.local` is ignored and was never staged.
-- **Docs status update:** Slice 5 approved, committed/pushed 2026-12-27 (`51501b2`). Slice 6 next.
+- **Working tree:** dirty with uncommitted Slice 6 code/docs/migration (`drizzle/0005_refunds_remakes.sql`, schema, ordering/shared/refunds, validation, refund actions, order detail + queue UI, tests, docs) plus 2 pre-existing cosmetic edits preserved untouched (`scripts/migrate.ts` trailing space, `src/lib/ordering/pricing.ts` removed blank line). `.env.local` is ignored and was never staged.
+- **Docs status update:** Slice 5 approved, committed/pushed 2026-12-27 (`51501b2`). Slice 6 implemented and verified 2026-12-28, awaiting owner review/approval before commit/push.
 - **Local env names:** `NEXT_PUBLIC_SUPABASE_URL`, `NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY`, `SUPABASE_SECRET_KEY`, `DATABASE_URL` (transaction pooler 6543 + `?sslmode=require`). No secrets are recorded in docs.
-- **Development Supabase project:** created 2026-12-25 (`bigbrew-dev`), public signup disabled, automatic RLS/table grants off, Data API on but blocked for app tables via grants + RLS. Migrations `0000` + `0001` + `0002` + `0003_discounts_payments` + `0004_validation_hardening` applied; menu seeded; real dev Owner seeded by owner (owner-reported, not re-checked here). Existing invalid dev rows were inspected and deleted with explicit owner approval before migration `0004`.
+- **Development Supabase project:** created 2026-12-25 (`bigbrew-dev`), public signup disabled, automatic RLS/table grants off, Data API on but blocked for app tables via grants + RLS. Migrations `0000` + `0001` + `0002` + `0003_discounts_payments` + `0004_validation_hardening` + `0005_refunds_remakes` applied; menu seeded; real dev Owner seeded by owner (owner-reported, not re-checked here). Existing invalid dev rows were inspected and deleted with explicit owner approval before migration `0004`.
 - **Production Supabase project:** not created (deferred).
 - **Hosting/deployment/backups:** not set up (deferred).
 - **Test tooling:** installed; browser binaries on this machine only. No CI.
 
 ## 3. Documentation changed
+
+### 2026-12-28 (Slice 6 implemented)
+
+- `docs/PROGRESS.md`, `docs/TODO.md` (no `PLAN.md` change; scope was already approved).
+- Code added/changed: `src/db/schema.ts`, `drizzle/0005_refunds_remakes.sql` (+ drizzle meta), `src/lib/ordering/shared.ts`, `src/lib/ordering/refunds.ts` (new), `src/lib/ordering/orders.ts`, `src/lib/validation.ts`, `src/app/(app)/orders/refund-actions.ts` (new), `src/app/(app)/orders/[id]/page.tsx`, `src/app/(app)/orders/[id]/order-refund-remake.tsx` (new), `src/app/(app)/queue/page.tsx`, `src/app/(app)/queue/actions.ts`, `src/app/(app)/queue/remake-action-button.tsx` (new), `tests/unit/refunds.test.ts` (new), `tests/integration/orders.test.ts`, `tests/integration/security.test.ts`, `tests/e2e/orders.spec.ts`.
+- New tables `refunds`, `refund_lines`, `remakes` (RLS enabled + anon/authenticated revoked); new audit actions `order.remake_recorded`, `order.remake_completed`, `order.refund_approved`; no new dependency.
 
 ### 2026-12-27 (Slice 5 implemented)
 
@@ -200,9 +257,9 @@
 
 ## 4. Tests and verification status (cumulative)
 
-- Typecheck, lint, build, unit + integration tests pass on dev: `npm test` — 9 files, 126 passed, 1 expected skip. E2E orders — 5 passed against production build on port 3100 (2026-12-27). E2E menu/auth were not rerun this session.
-- Security controls implemented/tested on dev: RLS + revoked grants + Data API block on all 12 app tables (adds `payments`, `discounts`), active-profile gating, idle signed cookie, generic sign-in errors, server-side permission + state checks on menu/order/discount/payment/queue-status actions, audit rows for menu changes, order creation, cancellation, discount, payment, and fulfillment status changes without secrets/ID numbers, audit-failure rollback, unique order payment/discount, last-Owner guard, Auth bans on deactivate, secure production cookies, secret scan clean (Slice 1); ADR-009 validation server + DB check constraints and clear UI errors (2026-12-27); Slice 5 minimized queue projection and strict transitions (2026-12-27).
-- Not verified: real-device shop workflow; production Supabase/Vercel deployment; backup/restore drill; Owner MFA; report priority order; auth/menu E2E reruns after later nav changes; Slice 6+ not started.
+- Typecheck, lint, build, unit + integration tests pass on dev (targeted unit/integration runs; full parallel `npm test` hit dev-Supabase 10s hook timeouts on `seedMenu`/cleanup hooks — see §0 "Verified"). E2E orders — 7 passed against production build on port 3100 (2026-12-28). E2E menu/auth were not rerun this session.
+- Security controls implemented/tested on dev: RLS + revoked grants + Data API block on all 15 app tables (adds `refunds`, `refund_lines`, `remakes`), active-profile gating, idle signed cookie, generic sign-in errors, server-side permission + state checks on menu/order/discount/payment/queue-status/refund/remake actions, audit rows for menu changes, order creation, cancellation, discount, payment, fulfillment status, refund, and remake changes without secrets/ID numbers, audit-failure rollback, unique order payment/discount/refund/remake idempotency keys, refund/remake row locking and state checks, last-Owner guard, Auth bans on deactivate, secure production cookies, secret scan clean (Slice 1); ADR-009 validation server + DB check constraints and clear UI errors (2026-12-27); Slice 5 minimized queue projection and strict transitions (2026-12-27); Slice 6 true-remake no-money path, cash-only server-calculated refunds, role gates, derived money state, queue exclusion of fully refunded orders (2026-12-28).
+- Not verified: real-device shop workflow; production Supabase/Vercel deployment; backup/restore drill; Owner MFA; report priority order; auth/menu E2E reruns after later nav changes; Slice 7+ not started.
 
 ## 5. Open questions and blockers
 
@@ -227,17 +284,18 @@ Immediate:
 - [x] 2026-12-27 validation rules confirmed and documented (docs-only; ADR-009, ADR-004 amendment, specs/PLAN/PROGRESS/TODO).
 - [x] Implement 2026-12-27 order input validation hardening and verify (server validation + DB check constraints `0004` + mobile UI + unit/integration/E2E tests). Committed/pushed 2026-12-27 (`39de4b2`).
 - [x] Slice 5 — Barista queue and fulfillment statuses implemented, verified, approved, committed/pushed 2026-12-27 (`51501b2`).
-- [ ] Start Slice 6 — Refund and remake handling.
+- [x] Slice 6 — Refund and remake handling implemented and verified on dev 2026-12-28 (migration `0005_refunds_remakes` applied on dev; awaiting owner review/approval; not committed/pushed).
+- [ ] Owner review/approve Slice 6, then commit/push.
 
 ## 6. Recommended next task
 
-1. Start **Slice 6 — Refund and remake handling** (`docs/implementation-plan.md` §5 Slice 6; `ux-flows.md` §8; `payments-discounts-refunds.md`; `roles-permissions.md` §3): migration for `refunds`, `refund_lines`, `remakes` + RLS lockdown, remake record/Done actions, refund approval action (Manager/Owner only, cash only, per-drink caps, final full-refund remainder), derived money states (`unpaid`/`paid`/`partially_refunded`/`refunded`), exclude fully refunded orders from the queue and block claiming (extend Slice 5 `getQueueOrders`/`advanceOrderStatus` shortcut), UI and tests.
+1. Review/approve Slice 6 (refund/remake implementation, UI, tests). After approval and commit, start **Slice 7 — Ingredient inventory, stock movements, low stock, stock log** (`docs/implementation-plan.md` §5 Slice 7).
 
 ## 7. Session handoff
 
 ### Start here next session
 
-Read `AGENTS.md`, `docs/PLAN.md`, this file, and `docs/TODO.md`. Verify the working tree/commit state first — Slice 5 was committed/pushed 2026-12-27 as `51501b2` (validation hardening `39de4b2`, Slice 4 `6c6493f`). Open `docs/implementation-plan.md` §5 Slice 6 and the relevant specs (`ux-flows.md` §8, `payments-discounts-refunds.md`, `roles-permissions.md` §3, `data-model.md`).
+Read `AGENTS.md`, `docs/PLAN.md`, this file, and `docs/TODO.md`. Verify the working tree/commit state first — Slice 5 was committed/pushed 2026-12-27 as `51501b2` (validation hardening `39de4b2`, Slice 4 `6c6493f`). Slice 6 changes are uncommitted in the working tree (2026-12-28) and need owner review/approval before commit/push; migration `0005_refunds_remakes` was already applied to the **dev** DB only. After approval, open `docs/implementation-plan.md` §5 Slice 7 (inventory) and its specs.
 
 ### Important context to preserve
 
@@ -248,15 +306,15 @@ Read `AGENTS.md`, `docs/PLAN.md`, this file, and `docs/TODO.md`. Verify the work
 - ID number mobile input uses `type="text"` / `inputMode="text"` so hyphens can be typed; helper shows `RR-PPMM-BBB-NNNNNNN` and inline errors never echo the value. Test fixtures use synthetic valid formats (`12-3456-789-0123456`, letters-only names).
 - Orders snapshot category/product/size/base/unit/line prices and add-on prices; later menu edits never change old orders; discount/payment reads join names for display.
 - Praf flavors stay one category (₱49/₱59, included Whipped Cream); order builder shows Cream-Based first, then Coffee-Based (owner-confirmed 2026-12-26).
-- Fulfillment state and derived money state are separate (`moneyState` currently `unpaid`/`paid`; refund states added in Slice 6); refunds never overwrite fulfillment history.
+- Fulfillment state and derived money state are separate (`moneyState` = `unpaid` / `paid` / `partially_refunded` / `refunded`, derived from payment + refund sum vs payable; never stored on `orders`); refunds never overwrite fulfillment history. Refunds are per drink, cash only (even for GCash-paid orders), Manager/Owner only, server-calculated; the refund that completes a full refund returns `payable − already refunded` with any remainder on the last refund line. Remake is the default remedy on paid orders: no money/stock rows, quantity `1..ordered` per task (no cumulative cap), `pending → done` one-way (Barista/Owner), pending remakes show on the queue even if the order is Claimed. Fully refunded orders leave the queue and cannot advance.
 - Permissions (full matrix in `src/lib/permissions.ts`): take_order/mark_payment/apply_discount/approve_refund(no cashier)/record_remake = Owner/Manager/Cashier per matrix; Preparing/Ready + remake Done = Barista/Owner; Claimed = Owner/Manager/Cashier; menu/prices = Owner/Manager; users = Owner only; on the server always.
 - Data API lockdown pattern for every new table migration: enable RLS with no permissive policies + revoke all from `anon`, `authenticated`; app DB access is server-only via Drizzle using `DATABASE_URL`.
 - Keep `max_pipeline: 1` on the postgres.js client; without it, concurrent queries hang through the Supabase transaction pooler.
-- Integration tests use the dev Supabase project only, unique run IDs, and cleanup; E2E creates/removes its own temporary auth users, menu rows, payments, discounts, and orders. Use fake data only; never real staff/customer data.
+- Integration tests use the dev Supabase project only, unique run IDs, and cleanup; cleanup deletes `refund_lines`, `remakes`, `refunds` before order items/orders/users. E2E creates/removes its own temporary auth users (Cashier, Barista, Manager), menu rows, pays, discounts, refunds, remakes, and orders. Use fake data only; never real staff/customer data.
 - Menu edits audit before/after and are deactivate-only (no delete path); ordering read hides inactive categories/flavors/add-ons.
 - Secrets (`SUPABASE_SECRET_KEY`, `DATABASE_URL`, temporary passwords) and ID numbers never go in code, docs, audit data, logs, or commits.
 - Do not commit, push, deploy, or run production migrations without explicit approval. Never commit `.env.local`.
 
 ### Current verification status
 
-Slices 1–5 and ADR-009 validation hardening are committed/pushed (`29d56ff`, `30928e0`, `b02707e`, `6c6493f`, `39de4b2`, `51501b2`). Slice 5 is implemented and verified on dev per §0 (no migration needed; typecheck, lint, build pass; `npm test` 9 files = 126 passed + 1 expected skip; 5 Playwright order E2E tests passed against production build on port 3100). Slice 6, later slices, and production setup remain not started.
+Slices 1–5 and ADR-009 validation hardening are committed/pushed (`29d56ff`, `30928e0`, `b02707e`, `6c6493f`, `39de4b2`, `51501b2`). Slice 6 is implemented and verified on dev per §0 (Dev migration `0005_refunds_remakes` applied; typecheck, lint, build pass; targeted unit/integration tests pass; 7 Playwright order E2E tests passed against production build on port 3100) — **uncommitted, awaiting owner approval**. Slice 7+, and production setup remain not started.

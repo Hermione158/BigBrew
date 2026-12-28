@@ -9,6 +9,7 @@ import {
   ORDER_STATUS_ACTIONS,
   MAX_LINE_QUANTITY,
   MAX_NOTE_LENGTH,
+  MAX_REASON_LENGTH,
   PAYMENT_METHODS,
   SUGAR_PERCENTS,
 } from './ordering/shared';
@@ -233,6 +234,37 @@ export const markOrderPaidSchema = z.strictObject({
 export const advanceOrderStatusSchema = z.strictObject({
   orderId: z.uuid(),
   status: z.enum(ORDER_STATUS_ACTIONS),
+});
+
+const reasonSchema = z
+  .string()
+  .trim()
+  .min(1, 'Enter a reason.')
+  .max(MAX_REASON_LENGTH, `Reason must be ${MAX_REASON_LENGTH} characters or fewer.`);
+
+const positiveQuantitySchema = z
+  .number()
+  .int('Quantity must be a whole number.')
+  .min(1, 'Quantity must be at least 1.');
+
+// Strict: refund amounts are always calculated on the server, never supplied by the client.
+export const recordRemakeSchema = z.strictObject({
+  idempotencyKey: z.uuid(),
+  orderItemId: z.uuid(),
+  quantity: positiveQuantitySchema,
+  reason: reasonSchema,
+});
+
+export const completeRemakeSchema = z.strictObject({
+  remakeId: z.uuid(),
+});
+
+export const approveRefundSchema = z.strictObject({
+  idempotencyKey: z.uuid(),
+  orderId: z.uuid(),
+  orderItemId: z.uuid(),
+  quantity: positiveQuantitySchema,
+  reason: reasonSchema,
 });
 
 export function firstIssue(error: z.ZodError): string {

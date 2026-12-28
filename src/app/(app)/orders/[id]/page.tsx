@@ -8,10 +8,14 @@ import {
   MONEY_STATE_LABELS,
   ORDER_STATUS_LABELS,
   PAYMENT_METHOD_LABELS,
+  REMAKE_STATUS_LABELS,
+  REFUND_METHOD_LABELS,
   type OrderDetailDiscount,
 } from '@/lib/ordering/shared';
+import { can } from '@/lib/permissions';
 import { CancelOrderButton } from './cancel-order-button';
 import { DiscountAction, MarkPaidActions } from './order-payment-actions';
+import { OrderRefundRemake } from './order-refund-remake';
 
 const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
@@ -41,17 +45,19 @@ function DiscountInfo({ discount }: { discount: OrderDetailDiscount }) {
 }
 
 export default async function OrderDetailPage({ params }: { params: Promise<{ id: string }> }) {
-  await requirePermission('take_order');
+  const actor = await requirePermission('take_order');
   const { id } = await params;
   if (!UUID_PATTERN.test(id)) notFound();
   const order = await getOrderDetail(id);
   if (!order) notFound();
 
   const statusLine =
-    order.fulfillmentStatus === 'paid' && order.payment
+    order.fulfillmentStatus === 'paid' && order.moneyState === 'paid' && order.payment
       ? `${ORDER_STATUS_LABELS.paid} · manually marked as paid by ${order.payment.markedByName}`
       : `${ORDER_STATUS_LABELS[order.fulfillmentStatus]} · ${MONEY_STATE_LABELS[order.moneyState]}`;
   const canTakeAction = order.fulfillmentStatus === 'placed' && !order.payment;
+  const canApproveRefund = can(actor.role, 'approve_refund');
+  const itemNameById = new Map(order.items.map((item) => [item.id, item.productName]));
 
   return (
     <section className="space-y-5">
@@ -91,6 +97,11 @@ export default async function OrderDetailPage({ params }: { params: Promise<{ id
                   </p>
                 ))}
                 {item.note ? <p className="mt-1 text-sm">Note: {item.note}</p> : null}
+                {item.refundedQuantity > 0 ? (
+                  <p className="mt-1 text-sm font-medium text-red-800">
+                    Refunded: {item.refundedQuantity} of {item.quantity}
+                  </p>
+                ) : null}
                 <p className="mt-2 text-sm">
                   {formatPesos(item.unitPriceCentavos)} each · {formatPesos(item.lineTotalCentavos)}
                 </p>
@@ -176,6 +187,90 @@ export default async function OrderDetailPage({ params }: { params: Promise<{ id
             {formatDateTime(order.payment.markedAt)}
           </p>
           <p className="text-sm text-stone-600">Order sent to barista queue.</p>
+          {order.refundedCentavos > 0 ? (
+            <p className="text-sm font-medium">
+              Refunded in cash: {formatPesos(order.refundedCentavos)} of{' '}
+              {formatPesos(order.payableCentavos)}
+            </p>
+          ) : null}
+        </section>
+      ) : null}
+
+      {order.payment ? (
+        <OrderRefundRemake
+          orderId={order.id}
+          actorName={actor.name}
+          payableCentavos={order.payableCentavos}
+          refundedCentavos={order.refundedCentavos}
+          discountRateBps={order.discount?.rateBps ?? 0}
+          drinks={order.items.map((item) => ({
+            id: item.id,
+            productName: item.productName,
+            quantity: item.quantity,
+            refundedQuantity: item.refundedQuantity,
+            unitPriceCentavos: item.unitPriceCentavos,
+          }))}
+          canApproveRefund={canApproveRefund}
+        />
+      ) : null}
+
+      {order.refunds.length > 0 ? (
+        <section
+          aria-labelledby="refunds-heading"
+          className="space-y-2 rounded-xl border border-stone-200 bg-white p-4"
+        >
+          <h2 id="refunds-heading" className="text-base font-bold">
+            Refunds
+          </h2>
+          <ul className="space-y-3">
+            {order.refunds.map((refund) => (
+              <li key={refund.id} className="text-sm">
+                <p className="font-medium">
+                  {formatPesos(refund.amountCentavos)} · {REFUND_METHOD_LABELS[refund.method]}
+                </p>
+                <p className="text-stone-600">
+                  Approved by {refund.approvedByName} · {formatDateTime(refund.createdAt)}
+                </p>
+                <p>Reason: {refund.reason}</p>
+                {refund.lines.map((line) => (
+                  <p key={`${refund.id}-${line.orderItemId}`} className="text-stone-600">
+                    {line.quantity}× {itemNameById.get(line.orderItemId) ?? 'Drink'} ·{' '}
+                    {formatPesos(line.amountCentavos)}
+                  </p>
+                ))}
+              </li>
+            ))}
+          </ul>
+        </section>
+      ) : null}
+
+      {order.remakes.length > 0 ? (
+        <section
+          aria-labelledby="remakes-heading"
+          className="space-y-2 rounded-xl border border-stone-200 bg-white p-4"
+        >
+          <h2 id="remakes-heading" className="text-base font-bold">
+            Remakes
+          </h2>
+          <ul className="space-y-3">
+            {order.remakes.map((remake) => (
+              <li key={remake.id} className="text-sm">
+                <p className="font-medium">
+                  {remake.quantity}× {itemNameById.get(remake.orderItemId) ?? 'Drink'} ·{' '}
+                  {REMAKE_STATUS_LABELS[remake.status]}
+                </p>
+                <p className="text-stone-600">
+                  Recorded by {remake.recordedByName} · {formatDateTime(remake.recordedAt)}
+                </p>
+                {remake.status === 'done' && remake.completedAt ? (
+                  <p className="text-stone-600">
+                    Done by {remake.completedByName ?? 'staff'} · {formatDateTime(remake.completedAt)}
+                  </p>
+                ) : null}
+                <p>Reason: {remake.reason}</p>
+              </li>
+            ))}
+          </ul>
         </section>
       ) : null}
 

@@ -1,10 +1,10 @@
 'use server';
 
-import { and, eq } from 'drizzle-orm';
+import { and, eq, sql } from 'drizzle-orm';
 import { revalidatePath } from 'next/cache';
 import { writeAudit } from '@/db/audit';
 import { getDb } from '@/db/client';
-import { orders } from '@/db/schema';
+import { orders, refunds } from '@/db/schema';
 import { requirePermission } from '@/lib/auth/current-user';
 import {
   ORDER_STATUS_ACTION_FROM,
@@ -30,12 +30,32 @@ export async function advanceOrderStatus(input: AdvanceOrderStatusInput): Promis
   try {
     result = await getDb().transaction(async (tx) => {
       const [order] = await tx
-        .select({ id: orders.id, fulfillmentStatus: orders.fulfillmentStatus })
+        .select({
+          id: orders.id,
+          fulfillmentStatus: orders.fulfillmentStatus,
+          payableCentavos: orders.payableCentavos,
+        })
         .from(orders)
         .where(eq(orders.id, data.orderId))
         .for('update')
         .limit(1);
       if (!order) return { error: 'Order not found.' };
+
+      // Fully refunded orders leave the queue and cannot advance (including marking Claimed).
+      const [refundTotal] = await tx
+        .select({
+          refundedCentavos: sql<number>`coalesce(sum(${refunds.amountCentavos}), 0)::int`,
+        })
+        .from(refunds)
+        .where(eq(refunds.orderId, order.id));
+      if (
+        order.payableCentavos > 0 &&
+        refundTotal.refundedCentavos >= order.payableCentavos
+      ) {
+        return {
+          error: `This order is fully refunded and cannot be marked ${ORDER_STATUS_LABELS[data.status]}.`,
+        };
+      }
 
       if (order.fulfillmentStatus !== from) {
         const current = ORDER_STATUS_LABELS[order.fulfillmentStatus as keyof typeof ORDER_STATUS_LABELS];

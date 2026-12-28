@@ -8,6 +8,11 @@ import {
   markOrderPaid,
 } from '@/app/(app)/orders/actions';
 import { advanceOrderStatus } from '@/app/(app)/queue/actions';
+import {
+  approveRefund,
+  completeRemake,
+  recordRemake,
+} from '@/app/(app)/orders/refund-actions';
 import { createDb } from '@/db/client';
 import {
   addOns,
@@ -21,10 +26,17 @@ import {
   payments,
   priceRules,
   products,
+  refundLines,
+  refunds,
+  remakes,
   users,
 } from '@/db/schema';
 import { seedMenu } from '@/db/seed-menu';
-import { getOrderDetail, getQueueOrders } from '@/lib/ordering/orders';
+import {
+  getOrderDetail,
+  getPendingRemakes,
+  getQueueOrders,
+} from '@/lib/ordering/orders';
 import type { CreateOrderInput, OrderItemInput } from '@/lib/ordering/shared';
 
 const mockAuth = vi.hoisted(() => ({ user: null as { id: string } | null }));
@@ -248,6 +260,16 @@ describe.skipIf(!hasEnv)('order creation and pricing on the development Supabase
       await db.select({ id: orders.id }).from(orders).where(inArray(orders.createdBy, actorIds))
     ).map((row) => row.id);
     if (createdOrderIds.length > 0) {
+      const refundIds = (
+        await db
+          .select({ id: refunds.id })
+          .from(refunds)
+          .where(inArray(refunds.orderId, createdOrderIds))
+      ).map((row) => row.id);
+      if (refundIds.length > 0) {
+        await db.delete(refundLines).where(inArray(refundLines.refundId, refundIds));
+      }
+      await db.delete(refunds).where(inArray(refunds.orderId, createdOrderIds));
       await db.delete(payments).where(inArray(payments.orderId, createdOrderIds));
       await db.delete(discounts).where(inArray(discounts.orderId, createdOrderIds));
       const itemIds = (
@@ -257,6 +279,7 @@ describe.skipIf(!hasEnv)('order creation and pricing on the development Supabase
           .where(inArray(orderItems.orderId, createdOrderIds))
       ).map((row) => row.id);
       if (itemIds.length > 0) {
+        await db.delete(remakes).where(inArray(remakes.orderItemId, itemIds));
         await db.delete(itemAddOns).where(inArray(itemAddOns.orderItemId, itemIds));
       }
       await db.delete(orderItems).where(inArray(orderItems.orderId, createdOrderIds));
@@ -1100,6 +1123,7 @@ describe.skipIf(!hasEnv)('order creation and pricing on the development Supabase
       [`Test Order Extra ${runId}`, `Test Order Included ${runId}`].sort(),
     );
     expect(Object.keys(queued).sort()).toEqual(['createdAt', 'customerFirstName', 'fulfillmentStatus', 'id', 'items']);
+    expect(queued.items[0].refundedQuantity).toBe(0);
     expect(Object.keys(queued.items[0]).sort()).toEqual([
       'addOns',
       'categoryName',
@@ -1108,6 +1132,7 @@ describe.skipIf(!hasEnv)('order creation and pricing on the development Supabase
       'note',
       'productName',
       'quantity',
+      'refundedQuantity',
       'size',
       'sugarPercent',
     ]);
@@ -1212,5 +1237,503 @@ describe.skipIf(!hasEnv)('order creation and pricing on the development Supabase
       advanceOrderStatus({ orderId: rollbackOrder.orderId!, status: 'ready' }),
     ).rejects.toMatchObject({ digest: expect.stringContaining('/sign-in') });
     asActor(null);
+  });
+
+  it('IP6-01/02/04: partial then full refund returns original payable, keeps status, cash only, roles, audit, idempotency, rollback', async () => {
+    await db.update(priceRules).set({ priceCentavos: 3100 }).where(eq(priceRules.id, tempPriceMedioId));
+    try {
+      asActor(cashierId);
+      const placed = await createOrder(
+        orderPayload({ customerFirstName: 'Refund Guest', items: [await tempItem({ quantity: 3 })] }),
+      );
+      const orderId = placed.orderId!;
+      expect(
+        (await applyDiscount({ orderId, idType: 'senior', idNumber: '12-3456-789-0123456' })).success,
+      ).toBe('Senior/PWD discount applied.');
+      expect((await markOrderPaid({ orderId, method: 'gcash' })).success).toBeTruthy();
+
+      asActor(baristaId);
+      expect((await advanceOrderStatus({ orderId, status: 'preparing' })).success).toBeTruthy();
+      asActor(ownerId);
+      expect((await advanceOrderStatus({ orderId, status: 'ready' })).success).toBeTruthy();
+      asActor(cashierId);
+      expect((await advanceOrderStatus({ orderId, status: 'claimed' })).success).toBeTruthy();
+
+      const before = (await getOrderDetail(orderId))!;
+      expect(before.payableCentavos).toBe(7400);
+      expect(before.moneyState).toBe('paid');
+      expect(before.refunds).toEqual([]);
+      const itemId = before.items[0].id;
+      expect(before.items[0]).toMatchObject({ quantity: 3, refundedQuantity: 0, unitPriceCentavos: 3100 });
+
+      // Unpaid orders cannot be refunded.
+      asActor(cashierId);
+      const unpaid = await createOrder(orderPayload({ items: [await tempItem()] }));
+      const unpaidItemId = (await getOrderDetail(unpaid.orderId!))!.items[0].id;
+      asActor(managerId);
+      expect(
+        (
+          await approveRefund({
+            idempotencyKey: randomUUID(),
+            orderId: unpaid.orderId!,
+            orderItemId: unpaidItemId,
+            quantity: 1,
+            reason: 'Not paid yet',
+          })
+        ).error,
+      ).toBe('Only paid orders can be refunded.');
+
+      // Only Manager/Owner may approve refunds.
+      for (const actor of [cashierId, baristaId]) {
+        asActor(actor);
+        await expect(
+          approveRefund({
+            idempotencyKey: randomUUID(),
+            orderId,
+            orderItemId: itemId,
+            quantity: 1,
+            reason: 'Wrong flavor',
+          }),
+        ).rejects.toMatchObject({ digest: expect.stringContaining('/home?denied=1') });
+      }
+
+      // Validation rejects client-supplied amounts; audit failure rolls the refund back.
+      asActor(managerId);
+      expect(
+        (
+          await approveRefund({
+            idempotencyKey: randomUUID(),
+            orderId,
+            orderItemId: itemId,
+            quantity: 1,
+            reason: 'Wrong flavor',
+            amountCentavos: 2400,
+          } as never)
+        ).error,
+      ).toBeTruthy();
+      auditControl.failNext = true;
+      expect(
+        (
+          await approveRefund({
+            idempotencyKey: randomUUID(),
+            orderId,
+            orderItemId: itemId,
+            quantity: 1,
+            reason: 'Wrong flavor',
+          })
+        ).error,
+      ).toBe('Could not record the refund. Try again.');
+      expect(await db.select().from(refunds).where(eq(refunds.orderId, orderId))).toHaveLength(0);
+
+      // First refund: ₱31.00 − 20% = ₱24.80 → ₱24.00 cash even though the order was paid by GCash.
+      const key1 = randomUUID();
+      expect(
+        await approveRefund({ idempotencyKey: key1, orderId, orderItemId: itemId, quantity: 1, reason: 'Wrong flavor' }),
+      ).toMatchObject({ success: 'Partial refund recorded. Cash refunded.', orderId });
+
+      // Idempotent retry succeeds without a second row; another approver cannot reuse the key.
+      expect(
+        await approveRefund({ idempotencyKey: key1, orderId, orderItemId: itemId, quantity: 1, reason: 'Wrong flavor' }),
+      ).toMatchObject({ success: 'Refund already recorded.', orderId });
+      asActor(ownerId);
+      expect(
+        (
+          await approveRefund({ idempotencyKey: key1, orderId, orderItemId: itemId, quantity: 1, reason: 'Wrong flavor' })
+        ).error,
+      ).toBe('This refund request is already in use. Start a new refund.');
+      asActor(managerId);
+
+      const afterFirst = (await getOrderDetail(orderId))!;
+      expect(afterFirst.fulfillmentStatus).toBe('claimed');
+      expect(afterFirst.moneyState).toBe('partially_refunded');
+      expect(afterFirst.refundedCentavos).toBe(2400);
+      expect(afterFirst.items[0].refundedQuantity).toBe(1);
+      expect(afterFirst.payment!.method).toBe('gcash');
+      expect(afterFirst.refunds).toHaveLength(1);
+      expect(afterFirst.refunds[0]).toMatchObject({
+        amountCentavos: 2400,
+        method: 'cash',
+        reason: 'Wrong flavor',
+        approvedBy: managerId,
+        approvedByName: 'Order Manager',
+      });
+      expect(afterFirst.refunds[0].lines).toEqual([
+        { orderItemId: itemId, quantity: 1, amountCentavos: 2400 },
+      ]);
+
+      // Over-refunding the remaining quantity is rejected.
+      expect(
+        (
+          await approveRefund({
+            idempotencyKey: randomUUID(),
+            orderId,
+            orderItemId: itemId,
+            quantity: 3,
+            reason: 'Too many',
+          })
+        ).error,
+      ).toBe('Only 2 of this drink can still be refunded.');
+      expect(await db.select().from(refunds).where(eq(refunds.orderId, orderId))).toHaveLength(1);
+
+      // Second refund is ₱24.00; the third completes the full refund and returns the ₱2.00 remainder.
+      expect(
+        (
+          await approveRefund({
+            idempotencyKey: randomUUID(),
+            orderId,
+            orderItemId: itemId,
+            quantity: 1,
+            reason: 'Still wrong',
+          })
+        ).success,
+      ).toBe('Partial refund recorded. Cash refunded.');
+      expect((await getOrderDetail(orderId))!.moneyState).toBe('partially_refunded');
+      expect(
+        (
+          await approveRefund({
+            idempotencyKey: randomUUID(),
+            orderId,
+            orderItemId: itemId,
+            quantity: 1,
+            reason: 'Last one',
+          })
+        ).success,
+      ).toBe('Full refund recorded. Cash refunded.');
+
+      const finalDetail = (await getOrderDetail(orderId))!;
+      expect(finalDetail.payableCentavos).toBe(7400);
+      expect(finalDetail.refundedCentavos).toBe(7400);
+      expect(finalDetail.moneyState).toBe('refunded');
+      expect(finalDetail.fulfillmentStatus).toBe('claimed');
+      expect(finalDetail.refunds.map((refund) => refund.amountCentavos)).toEqual([2400, 2400, 2600]);
+      expect(finalDetail.refunds[2].lines).toEqual([
+        { orderItemId: itemId, quantity: 1, amountCentavos: 2600 },
+      ]);
+      expect(finalDetail.items[0].refundedQuantity).toBe(3);
+
+      // A fully refunded drink/order cannot be refunded again.
+      expect(
+        (
+          await approveRefund({
+            idempotencyKey: randomUUID(),
+            orderId,
+            orderItemId: itemId,
+            quantity: 1,
+            reason: 'One too many',
+          })
+        ).error,
+      ).toBe('This drink is already fully refunded.');
+
+      // Audit rows record the money state and never include the Senior/PWD ID number.
+      const refundAudits = (await auditRowsForOrder(orderId)).filter(
+        (audit) => audit.action === 'order.refund_approved',
+      );
+      expect(refundAudits).toHaveLength(3);
+      expect(JSON.stringify(refundAudits.map((audit) => [audit.beforeData, audit.afterData]))).not.toMatch(
+        /12-3456-789-0123456/,
+      );
+      const auditSummaries = refundAudits.map((audit) => ({
+        actorId: audit.actorId,
+        before: audit.beforeData,
+        after: audit.afterData,
+      }));
+      expect(auditSummaries).toEqual(
+        expect.arrayContaining([
+          expect.objectContaining({
+            actorId: managerId,
+            before: expect.objectContaining({ fulfillment_status: 'claimed', money_state: 'paid', refunded_centavos: 0 }),
+            after: expect.objectContaining({
+              money_state: 'partially_refunded',
+              refunded_centavos: 2400,
+              amount_centavos: 2400,
+              method: 'cash',
+              completes_full_refund: false,
+            }),
+          }),
+          expect.objectContaining({
+            actorId: managerId,
+            before: expect.objectContaining({ refunded_centavos: 4800 }),
+            after: expect.objectContaining({
+              money_state: 'refunded',
+              refunded_centavos: 7400,
+              amount_centavos: 2600,
+              completes_full_refund: true,
+            }),
+          }),
+        ]),
+      );
+    } finally {
+      await db.update(priceRules).set({ priceCentavos: 3000 }).where(eq(priceRules.id, tempPriceMedioId));
+    }
+  });
+
+  it('IP6-03: a fully refunded order leaves the queue and cannot be marked Claimed; concurrent refunds allow only one winner', async () => {
+    asActor(cashierId);
+    const placed = await createOrder(
+      orderPayload({ customerFirstName: 'Full Refund Guest', items: [await tempItem()] }),
+    );
+    const orderId = placed.orderId!;
+    await markOrderPaid({ orderId, method: 'cash' });
+    asActor(baristaId);
+    expect((await advanceOrderStatus({ orderId, status: 'preparing' })).success).toBeTruthy();
+    asActor(ownerId);
+    expect((await advanceOrderStatus({ orderId, status: 'ready' })).success).toBeTruthy();
+    const itemId = (await getOrderDetail(orderId))!.items[0].id;
+
+    // Two different refund requests race for the only drink; the row lock serializes them.
+    asActor(managerId);
+    const raced = await Promise.all([
+      approveRefund({ idempotencyKey: randomUUID(), orderId, orderItemId: itemId, quantity: 1, reason: 'Race A' }),
+      approveRefund({ idempotencyKey: randomUUID(), orderId, orderItemId: itemId, quantity: 1, reason: 'Race B' }),
+    ]);
+    expect(raced.filter((result) => result.success)).toHaveLength(1);
+    expect(raced.filter((result) => result.error)).toEqual([
+      { error: 'This drink is already fully refunded.' },
+    ]);
+    expect(raced.find((result) => result.success)?.success).toBe('Full refund recorded. Cash refunded.');
+
+    const detail = (await getOrderDetail(orderId))!;
+    expect(detail.moneyState).toBe('refunded');
+    expect(detail.refundedCentavos).toBe(3000);
+    expect(detail.fulfillmentStatus).toBe('ready');
+    expect(detail.refunds).toHaveLength(1);
+
+    // Ready + fully refunded: gone from the barista queue and blocked from advancing.
+    expect((await getQueueOrders()).some((order) => order.id === orderId)).toBe(false);
+    const queuedDetail = await getQueueOrders();
+    expect(JSON.stringify(queuedDetail)).not.toContain(orderId);
+    asActor(cashierId);
+    const blocked = await advanceOrderStatus({ orderId, status: 'claimed' });
+    expect(blocked.error).toBe('This order is fully refunded and cannot be marked Claimed.');
+    const [row] = await db.select().from(orders).where(eq(orders.id, orderId));
+    expect(row.fulfillmentStatus).toBe('ready');
+  });
+
+  it('IP6-05/06/07: remakes require a paid order, role rules, quantity cap, pending queue survives claimed, one-way completion, idempotency, audit rollback', async () => {
+    asActor(cashierId);
+    const unpaid = await createOrder(orderPayload({ items: [await tempItem({ quantity: 2 })] }));
+    const unpaidItemId = (await getOrderDetail(unpaid.orderId!))!.items[0].id;
+    expect(
+      (
+        await recordRemake({
+          idempotencyKey: randomUUID(),
+          orderItemId: unpaidItemId,
+          quantity: 1,
+          reason: 'Wrong flavor',
+        })
+      ).error,
+    ).toBe('Remakes can only be recorded for paid orders.');
+
+    const placed = await createOrder(
+      orderPayload({ customerFirstName: 'Remake Guest', items: [await tempItem({ quantity: 2 })] }),
+    );
+    const orderId = placed.orderId!;
+    await markOrderPaid({ orderId, method: 'cash' });
+    const itemId = (await getOrderDetail(orderId))!.items[0].id;
+
+    // Barista cannot record remakes; cashier/manager/owner can, within the ordered quantity.
+    asActor(baristaId);
+    await expect(
+      recordRemake({ idempotencyKey: randomUUID(), orderItemId: itemId, quantity: 1, reason: 'Wrong flavor' }),
+    ).rejects.toMatchObject({ digest: expect.stringContaining('/home?denied=1') });
+    asActor(cashierId);
+    expect(
+      (
+        await recordRemake({
+          idempotencyKey: randomUUID(),
+          orderItemId: itemId,
+          quantity: 3,
+          reason: 'Too many',
+        })
+      ).error,
+    ).toBe('Remake quantity cannot be more than the ordered quantity (2).');
+    expect(
+      (
+        await recordRemake({
+          idempotencyKey: randomUUID(),
+          orderItemId: randomUUID(),
+          quantity: 1,
+          reason: 'Missing drink',
+        })
+      ).error,
+    ).toBe('Drink not found.');
+    expect(
+      (
+        await recordRemake({
+          idempotencyKey: randomUUID(),
+          orderItemId: itemId,
+          quantity: 1,
+          reason: '   ',
+        })
+      ).error,
+    ).toBeTruthy();
+
+    // Advance to Claimed first: a pending remake must still appear on the barista queue.
+    asActor(baristaId);
+    await advanceOrderStatus({ orderId, status: 'preparing' });
+    asActor(ownerId);
+    await advanceOrderStatus({ orderId, status: 'ready' });
+    asActor(cashierId);
+    expect((await advanceOrderStatus({ orderId, status: 'claimed' })).success).toBe('Order marked Claimed.');
+
+    // Audit failure rolls the remake back; retrying with the same key succeeds once.
+    auditControl.failNext = true;
+    const remakeKey = randomUUID();
+    expect(
+      (
+        await recordRemake({
+          idempotencyKey: remakeKey,
+          orderItemId: itemId,
+          quantity: 1,
+          reason: 'No seals',
+        })
+      ).error,
+    ).toBe('Could not record the remake. Try again.');
+    expect(await db.select().from(remakes).where(eq(remakes.orderItemId, itemId))).toHaveLength(0);
+
+    expect(
+      await recordRemake({
+        idempotencyKey: remakeKey,
+        orderItemId: itemId,
+        quantity: 1,
+        reason: 'No seals',
+      }),
+    ).toMatchObject({
+      success: 'Remake recorded. It is now Pending on the barista queue.',
+      orderId,
+    });
+    expect(
+      (
+        await recordRemake({
+          idempotencyKey: remakeKey,
+          orderItemId: itemId,
+          quantity: 1,
+          reason: 'No seals',
+        })
+      ).success,
+    ).toBe('Remake already recorded.');
+    asActor(managerId);
+    expect(
+      (
+        await recordRemake({
+          idempotencyKey: remakeKey,
+          orderItemId: itemId,
+          quantity: 1,
+          reason: 'No seals',
+        })
+      ).error,
+    ).toBe('This remake request is already in use. Start a new remake.');
+
+    // Pending remakes projection: shown for a claimed order, without prices/discounts/payments.
+    const pending = (await getPendingRemakes()).find((remake) => remake.orderId === orderId)!;
+    expect(pending).toMatchObject({
+      customerFirstName: 'Remake Guest',
+      productName: `Test Order Flavor ${runId}`,
+      size: 'medio',
+      quantity: 1,
+      reason: 'No seals',
+    });
+    expect(Object.keys(pending).sort()).toEqual([
+      'customerFirstName',
+      'id',
+      'orderId',
+      'productName',
+      'quantity',
+      'reason',
+      'recordedAt',
+      'size',
+    ]);
+    expect(JSON.stringify(pending)).not.toMatch(/centavos|price|discount|payment|payable/i);
+    expect((await getQueueOrders()).some((order) => order.id === orderId)).toBe(false);
+
+    // Order detail includes the remake history with names.
+    let orderDetail = (await getOrderDetail(orderId))!;
+    expect(orderDetail.remakes).toHaveLength(1);
+    expect(orderDetail.remakes[0]).toMatchObject({
+      orderItemId: itemId,
+      quantity: 1,
+      reason: 'No seals',
+      status: 'pending',
+      recordedBy: cashierId,
+      recordedByName: 'Order Cashier',
+      completedBy: null,
+      completedByName: null,
+      completedAt: null,
+    });
+
+    // Only Barista/Owner may complete; Cashier is denied; audit failure rolls back; completion is final.
+    asActor(cashierId);
+    await expect(completeRemake({ remakeId: pending.id })).rejects.toMatchObject({
+      digest: expect.stringContaining('/home?denied=1'),
+    });
+    asActor(baristaId);
+    auditControl.failNext = true;
+    expect((await completeRemake({ remakeId: pending.id })).error).toBe(
+      'Could not update the remake. Try again.',
+    );
+    expect((await getOrderDetail(orderId))!.remakes[0].status).toBe('pending');
+    expect((await completeRemake({ remakeId: pending.id })).success).toBe('Remake marked Done.');
+    expect((await completeRemake({ remakeId: pending.id })).error).toBe(
+      'This remake is already marked Done. Refresh and try again.',
+    );
+    expect((await completeRemake({ remakeId: randomUUID() })).error).toBe('Remake task not found.');
+
+    orderDetail = (await getOrderDetail(orderId))!;
+    expect(orderDetail.remakes[0]).toMatchObject({
+      status: 'done',
+      completedBy: baristaId,
+      completedByName: 'Order Barista',
+    });
+    expect(orderDetail.remakes[0].completedAt).toBeInstanceOf(Date);
+    expect((await getPendingRemakes()).some((remake) => remake.id === pending.id)).toBe(false);
+
+    // Multiple remakes on the same item are allowed (quantity 1..ordered per task, no cumulative cap).
+    asActor(cashierId);
+    expect(
+      (
+        await recordRemake({
+          idempotencyKey: randomUUID(),
+          orderItemId: itemId,
+          quantity: 2,
+          reason: 'Second remake',
+        })
+      ).success,
+    ).toBeTruthy();
+
+    // Remake audits: recorded + completed, no money moved, no prices or ID data.
+    const remakeAudits = (await auditRowsForOrder(orderId)).filter((audit) =>
+      audit.action.startsWith('order.remake_'),
+    );
+    expect(remakeAudits).toHaveLength(3);
+    expect(remakeAudits.map((audit) => audit.action).sort()).toEqual([
+      'order.remake_completed',
+      'order.remake_recorded',
+      'order.remake_recorded',
+    ]);
+    const recordedAudit = remakeAudits.find(
+      (audit) =>
+        audit.action === 'order.remake_recorded' &&
+        JSON.stringify(audit.afterData).includes('No seals'),
+    )!;
+    expect(recordedAudit.actorId).toBe(cashierId);
+    expect(recordedAudit.afterData).toMatchObject({
+      order_item_id: itemId,
+      quantity: 1,
+      reason: 'No seals',
+      status: 'pending',
+      recorded_by: cashierId,
+      money_moved: false,
+    });
+    const completedAudit = remakeAudits.find((audit) => audit.action === 'order.remake_completed')!;
+    expect(completedAudit.actorId).toBe(baristaId);
+    expect(completedAudit.beforeData).toMatchObject({ remake_id: pending.id, status: 'pending' });
+    expect(completedAudit.afterData).toMatchObject({
+      remake_id: pending.id,
+      status: 'done',
+      completed_by: baristaId,
+    });
+    expect(JSON.stringify(remakeAudits.map((audit) => [audit.beforeData, audit.afterData]))).not.toMatch(
+      /centavos|payable|id_number/i,
+    );
   });
 });

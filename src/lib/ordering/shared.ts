@@ -68,11 +68,25 @@ export const DISCOUNT_ID_TYPE_LABELS: Record<DiscountIdType, string> = {
   pwd: 'PWD',
 };
 
-// Derived from payment/refund records; never stored on orders. Refund states are added in Slice 6.
-export type MoneyState = 'unpaid' | 'paid';
+// Derived from payment/refund records; never stored on orders.
+export type MoneyState = 'unpaid' | 'paid' | 'partially_refunded' | 'refunded';
 export const MONEY_STATE_LABELS: Record<MoneyState, string> = {
   unpaid: 'Unpaid',
   paid: 'Paid',
+  partially_refunded: 'Partially Refunded',
+  refunded: 'Refunded',
+};
+
+// Refunds are cash only in v1, even for GCash-paid orders.
+export type RefundMethod = 'cash';
+export const REFUND_METHOD_LABELS: Record<RefundMethod, string> = {
+  cash: 'Cash',
+};
+
+export type RemakeStatus = 'pending' | 'done';
+export const REMAKE_STATUS_LABELS: Record<RemakeStatus, string> = {
+  pending: 'Pending',
+  done: 'Done',
 };
 
 // Fruit Tea is the only category that asks for Tea-Based/Water-Based (seeded category name).
@@ -80,6 +94,7 @@ export const FRUIT_TEA_CATEGORY_NAME = 'Fruit Tea';
 
 export const MAX_LINE_QUANTITY = 99;
 export const MAX_NOTE_LENGTH = 200;
+export const MAX_REASON_LENGTH = 500;
 export const MAX_LINE_ITEMS = 50;
 export const DISCOUNT_ID_NUMBER_LENGTH = 19;
 export const DISCOUNT_ID_NUMBER_FORMAT_HINT = 'RR-PPMM-BBB-NNNNNNN';
@@ -108,6 +123,7 @@ export type OrderDetailItem = {
   basePriceCentavos: number;
   unitPriceCentavos: number;
   lineTotalCentavos: number;
+  refundedQuantity: number;
   addOns: OrderDetailItemAddOn[];
 };
 
@@ -131,6 +147,37 @@ export type OrderDetailDiscount = {
   appliedAt: Date;
 };
 
+export type OrderDetailRefundLine = {
+  orderItemId: string;
+  quantity: number;
+  amountCentavos: number;
+};
+
+export type OrderDetailRefund = {
+  id: string;
+  amountCentavos: number;
+  reason: string;
+  method: RefundMethod;
+  approvedBy: string;
+  approvedByName: string;
+  createdAt: Date;
+  lines: OrderDetailRefundLine[];
+};
+
+export type OrderDetailRemake = {
+  id: string;
+  orderItemId: string;
+  quantity: number;
+  reason: string;
+  status: RemakeStatus;
+  recordedBy: string;
+  recordedByName: string;
+  recordedAt: Date;
+  completedBy: string | null;
+  completedByName: string | null;
+  completedAt: Date | null;
+};
+
 export type OrderDetail = {
   id: string;
   customerFirstName: string;
@@ -142,9 +189,12 @@ export type OrderDetail = {
   exactTotalCentavos: number;
   payableCentavos: number;
   roundingAdjustmentCentavos: number;
+  refundedCentavos: number;
   moneyState: MoneyState;
   discount: OrderDetailDiscount | null;
   payment: OrderDetailPayment | null;
+  refunds: OrderDetailRefund[];
+  remakes: OrderDetailRemake[];
   items: OrderDetailItem[];
 };
 
@@ -181,6 +231,25 @@ export type AdvanceOrderStatusInput = {
   status: OrderStatusAction;
 };
 
+export type RecordRemakeInput = {
+  idempotencyKey: string;
+  orderItemId: string;
+  quantity: number;
+  reason: string;
+};
+
+export type CompleteRemakeInput = {
+  remakeId: string;
+};
+
+export type ApproveRefundInput = {
+  idempotencyKey: string;
+  orderId: string;
+  orderItemId: string;
+  quantity: number;
+  reason: string;
+};
+
 // Queue projection for every role, including Barista: no prices, discounts, payments, or audit data.
 export type QueueOrderAddOn = {
   addonId: string;
@@ -197,6 +266,7 @@ export type QueueOrderItem = {
   fruitTeaBase: FruitTeaBase | null;
   note: string | null;
   quantity: number;
+  refundedQuantity: number;
   addOns: QueueOrderAddOn[];
 };
 
@@ -206,4 +276,16 @@ export type QueueOrder = {
   fulfillmentStatus: QueueStatus;
   createdAt: Date;
   items: QueueOrderItem[];
+};
+
+// Pending remake task shown on the barista queue: no prices, discounts, or payment data.
+export type QueueRemake = {
+  id: string;
+  orderId: string;
+  customerFirstName: string;
+  productName: string;
+  size: 'medio' | 'grande';
+  quantity: number;
+  reason: string;
+  recordedAt: Date;
 };
